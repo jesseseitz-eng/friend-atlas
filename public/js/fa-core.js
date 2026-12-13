@@ -6,6 +6,8 @@
   const RELATIONS = {
     current: { label: 'Lives here', short: 'Lives', verb: 'Lives in', color: '#2f68c5', hint: 'Where you live now' },
     hometown: { label: 'From here', short: 'From', verb: 'From', color: '#d65e4d', hint: 'Where you grew up' },
+    often: { label: 'Visits often', short: 'Visits', verb: 'Visits', color: '#367080', hint: 'A city you keep coming back to' },
+    home_often: { label: 'From here and visits often', short: 'From · Visits', verb: 'From and visits', color: '#c75b35', hint: 'A hometown you return to often' },
     lived: { label: 'Lived here', short: 'Lived', verb: 'Lived in', color: '#7a5bbf', hint: 'A past home, school, or job' },
     know: { label: 'Knows it well', short: 'Knows', verb: 'Knows', color: '#177a5c', hint: 'Somewhere you can vouch for' },
   };
