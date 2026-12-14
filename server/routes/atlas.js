@@ -69,7 +69,7 @@ const validate = (req, res, next) => {
 };
 
 const REC_CATEGORIES = new Set(['eat', 'drink', 'coffee', 'do', 'stay', 'tip']);
-const PIN_TYPES = new Set(['current', 'hometown', 'lived', 'know']);
+const PIN_TYPES = new Set(['current', 'hometown', 'lived', 'know', 'often', 'home_often']);
 
 function sanitizeRecommendations(raw) {
   if (!Array.isArray(raw)) return [];
@@ -260,7 +260,9 @@ router.post('/code/:code/join-anon',
         pinType: pinType || 'current',
       });
       const recommendations = sanitizeRecommendations(req.body.recommendations);
-      const savedRecommendations = await db.replaceRecsForFriend(friend.id, recommendations);
+      const savedRecommendations = atlas.code === db.JTERM_CODE && recommendations.length === 0
+        ? await db.getRecsForFriend(friend.id)
+        : await db.replaceRecsForFriend(friend.id, recommendations);
 
       // Long-lived cookie so the contributor can edit or remove the entry later.
       res.cookie('anon_session', sessionId, SESSION_COOKIE);
@@ -270,6 +272,7 @@ router.post('/code/:code/join-anon',
         friend: mapFriend(friend, savedRecommendations),
       });
     } catch (error) {
+      if (error.statusCode === 409) return res.status(409).json({ error: error.message });
       console.error('Anonymous join error:', error);
       res.status(500).json({ error: 'Failed to join atlas' });
     }
@@ -410,7 +413,18 @@ router.patch('/code/:code/friend/:friendId',
       const atlas = await db.getAtlasByCode(req.params.code);
       if (!atlas) return res.status(404).json({ error: 'Atlas not found' });
       if (!isAtlasOwner(req, atlas)) return res.status(403).json({ error: 'Only the atlas owner can correct entries' });
-      const updated = await db.updateFriendByOwner(req.params.friendId, atlas.id, atlas.owner_id, req.body);
+      const values = { ...req.body };
+      if (atlas.code === db.JTERM_CODE) {
+        const old = await db.getFriendById(req.params.friendId);
+        if (!old || old.atlas_id !== atlas.id) return res.status(404).json({ error: 'Entry not found' });
+        for (const field of ['country', 'note', 'color']) {
+          if (values[field] === undefined) values[field] = old[field];
+        }
+        if (db.locationKey(old) !== db.locationKey(values)) {
+          return res.status(409).json({ error: 'Ask the contributor to add the new city separately so their preferences and tips stay with the right city.' });
+        }
+      }
+      const updated = await db.updateFriendByOwner(req.params.friendId, atlas.id, atlas.owner_id, values);
       if (!updated) return res.status(404).json({ error: 'Entry not found' });
       const recommendations = await db.getRecsForFriend(updated.id);
       res.json({ success: true, friend: mapFriend(updated, recommendations) });

@@ -3,15 +3,22 @@ const crypto = require('crypto');
 const { body, validationResult } = require('express-validator');
 const db = require('../db');
 const places = require('../places');
+const { directory, saveProfile, contributionError, ProfileError } = require('../jterm-profile');
 
 const router = express.Router();
 
-const JTERM_CODE = (process.env.JTERM_ATLAS_CODE || 'CBSJ27').toUpperCase();
+const { JTERM_CODE } = db;
 const OWNER_ID = 'jterm_owner';
 const OWNER_NAME = 'CBS J-Term 2027';
 const MAP_NAME = 'CBS J-Term 2027 Atlas';
 const PIN_TYPES = new Set(['current', 'hometown', 'know']);
 const PIN_COLORS = { current: '#2563eb', hometown: '#e85d4f', know: '#177a5c' };
+const SESSION_COOKIE = {
+  maxAge: 365 * 24 * 60 * 60 * 1000,
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: 'lax',
+};
 
 const FALLBACK_GEO = [
   ['miami', 'Miami', 'USA', 25.7617, -80.1918],
@@ -216,6 +223,34 @@ async function savePlace({ atlasId, sessionId, name, place, picked, note, pinTyp
   return { ...friend, recommendations: savedRecommendations };
 }
 
+router.get('/profiles', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const atlas = await ensureJtermAtlas();
+    res.json(await directory(atlas, req.cookies?.anon_session));
+  } catch (error) {
+    console.error('J-Term directory error:', error.message);
+    res.status(500).json({ error: 'Could not load the class map. Please try again.' });
+  }
+});
+
+router.put('/profile', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const atlas = await ensureJtermAtlas();
+    const existing = req.cookies?.anon_session;
+    const session = typeof existing === 'string' && existing.length > 0 && existing.length <= 64
+      ? existing : crypto.randomBytes(32).toString('hex');
+    await saveProfile(atlas.id, session, req.body);
+    res.cookie('anon_session', session, SESSION_COOKIE);
+    res.json({ success: true });
+  } catch (error) {
+    if (error instanceof ProfileError) return res.status(error.status).json({ error: error.message });
+    console.error('J-Term profile save error:', error.message);
+    res.status(500).json({ error: 'Could not save your profile. Please try again.' });
+  }
+});
+
 router.post('/join',
   body('name').isString().trim().isLength({ min: 1, max: 100 }).withMessage('Name is required'),
   body('location').isString().trim().isLength({ min: 1, max: 255 }).withMessage('One location is required'),
@@ -230,9 +265,8 @@ router.post('/join',
   async (req, res) => {
     try {
       const atlas = await ensureJtermAtlas();
-      if (atlas.contributions_locked) {
-        return res.status(423).json({ error: 'The J-Term atlas is currently closed to new contributions.' });
-      }
+      const denied = contributionError(atlas, req.cookies?.anon_session, req.body);
+      if (denied) return res.status(denied.status).json({ error: denied.message });
       let sessionId = req.cookies?.anon_session;
       if (!sessionId) sessionId = crypto.randomBytes(32).toString('hex');
 
@@ -266,9 +300,10 @@ router.post('/join',
           sessionId,
           name,
           place: current,
-          note: 'Current city',
+          note: '',
           pinType: 'current',
           color: '#2563eb',
+          publishRecommendations: false,
         }));
       }
 
@@ -289,12 +324,7 @@ router.post('/join',
         }));
       }
 
-      res.cookie('anon_session', sessionId, {
-        maxAge: 365 * 24 * 60 * 60 * 1000,
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-      });
+      res.cookie('anon_session', sessionId, SESSION_COOKIE);
 
       res.json({
         success: true,
@@ -305,8 +335,11 @@ router.post('/join',
         redirectUrl: `/join/${atlas.code}`,
       });
     } catch (error) {
-      console.error('J-Term join error:', error);
-      res.status(error.statusCode || 500).json({ error: error.message || 'Failed to join the J-Term Atlas' });
+      if ([400, 409].includes(error.statusCode)) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      console.error('J-Term join error:', error.message);
+      res.status(500).json({ error: 'Failed to join the J-Term Atlas' });
     }
   }
 );
@@ -322,6 +355,8 @@ router.post('/recommendation',
       const sessionId = req.cookies?.anon_session;
       if (!sessionId) return res.status(401).json({ error: 'This browser cannot edit that entry' });
       const atlas = await ensureJtermAtlas();
+      const denied = contributionError(atlas, sessionId, req.body);
+      if (denied) return res.status(denied.status).json({ error: denied.message });
       const friend = await db.getFriendById(req.body.friendId);
       if (!friend || friend.atlas_id !== atlas.id || friend.session_id !== sessionId) {
         return res.status(403).json({ error: 'You can only add recommendations to your own entry' });
@@ -364,12 +399,7 @@ router.post('/claim-owner',
          WHERE id = $3`,
         [ownerId, process.env.OWNER_CONTACT || null, atlas.id]
       );
-      res.cookie('anon_session', sessionId, {
-        maxAge: 365 * 24 * 60 * 60 * 1000,
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-      });
+      res.cookie('anon_session', sessionId, SESSION_COOKIE);
       res.json({ success: true, manageUrl: `/join/${atlas.code}` });
     } catch (error) {
       console.error('J-Term owner claim error:', error);
