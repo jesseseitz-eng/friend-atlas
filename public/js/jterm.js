@@ -55,6 +55,92 @@ const first = p => p.name.split(' ')[0];
 const isSaved = g => saved.some(c => g.key === c.key);
 const isMumbai = g => norm(g.name.split(',')[0]) === 'mumbai' && norm(g.country) === 'india';
 const detail = g => ({name:g.name, country:g.country, lat:g.lat, lng:g.lng, key:g.key, people:[]});
+
+// Common experiences are optional, and belong to a person across all their cities.
+const typesOfTags = {
+  groups: {title:'Trips & groups', input:'trip', example:'Brazil GIP, Cluster A…', max:20},
+  courses: {title:'Classes', input:'course', example:'Negotiations, Marketing…', max:40}
+};
+const labelsFor = (p,k) => p?.[k] ?? (k==='groups' && p?.trip ? p.trip.split(' · ') : []);
+const tagKey = s => norm(s).replace(/[’']/g,'').replace(/\s+/g,' ');
+const tagMatch = (label,q) => tagKey(label).includes(tagKey(q));
+const overlap = (p,k) => !mine || p.mine ? [] : labelsFor(p,k).filter(t=>labelsFor(mine,k).some(m=>tagKey(m)===tagKey(t)));
+const common = p => [...overlap(p,'courses'),...overlap(p,'groups')];
+const fullTags = p => [...labelsFor(p,'groups'),...labelsFor(p,'courses')];
+function tagLink(t,shared=false) {
+  return `<button type="button" class="topic ${shared?'shared':''}" data-action="trip" data-key="${esc(t)}" title="Find classmates · ${esc(t)}">${esc(t)}</button>`;
+}
+function profileTopics(p,match) {
+  const classes = labelsFor(p,'courses'), trips=labelsFor(p,'groups'), both=common(p);
+  const links=a=>a.map(t=>tagLink(t,both.includes(t))).join('');
+  const shared = both.length ? `<div class="mutual">In common · ${both.map(esc).join(' · ')}</div>` : '';
+  const tripList = trips.length ? `<div class="topics">${links(trips)}</div>` : '';
+  const expanded = classes.length<=4 || (match && classes.some(t=>tagMatch(t,match)));
+  return shared+tripList+(classes.length?`<details class="classList" ${expanded?'open':''}><summary>${classes.length} ${classes.length===1?'class':'classes'}</summary>
+    <div class="topics">${links(classes)}</div></details>`:'');
+}
+function cardTopics(p) {
+  const together=common(p), trips=labelsFor(p,'groups'), classes=labelsFor(p,'courses');
+  const label=together[0] || trips[0] || classes[0];
+  if(!label) return '';
+  const more=together.length ? together.length-1 : trips.length+classes.length-1;
+  return `<button class="trip ${together.length?'shared':''}" data-action="trip" data-key="${esc(label)}" data-id="${esc(p.id)}">${together.length?'Both · ':trips.length?icon('plane'):''}${esc(label)}</button>`+
+    (more>0?`<button class="moreTopics" data-action="person" data-id="${esc(p.id)}" aria-label="Show ${more} more ${together.length?'in common':'classes and groups'}">+${more}</button>`:'');
+}
+
+let edits;
+function optionalEditor(){
+  edits={groups:[...labelsFor(mine,'groups')],courses:[...labelsFor(mine,'courses')]};
+  return `<details id="extras"><summary>Classes, trips & groups <span>Optional</span></summary>
+    <p class="hint">Tap the ones you were in or type your own. You can always come back later.</p>
+    ${Object.entries(typesOfTags).map(([k,c])=>`<section class="tagEdit">
+      <label for="${c.input}">${c.title}</label>
+      <div class="tagRow"><input id="${c.input}" autocomplete="off" data-topic="${k}" placeholder="${c.example}" enterkeyhint="done">
+      <button class="round" type="button" data-action="addTopic" data-kind="${k}" aria-label="${k==='courses'?'Add class':'Add trip or group'}">${icon('plus')}</button></div>
+      <div id="pick-${k}" class="topics choices"></div>
+      <div id="chosen-${k}" class="topics" aria-live="polite"></div>
+    </section>`).join('')}
+  </details>`;
+}
+function topicSuggestions(k) {
+  const q=$('#'+typesOfTags[k].input).value.trim(),used=new Set(edits[k].map(tagKey));
+  const counts=new Map();
+  for(const p of db.profiles) {
+    for(const t of labelsFor(p,k)){
+      const id=tagKey(t);
+      if(used.has(id) || (q&&!tagMatch(t,q)))continue;
+      if(!counts.has(id))counts.set(id,{label:t,n:0});
+      counts.get(id).n++;
+    }
+  }
+  const results=[...counts.values()].sort((a,b)=>b.n-a.n || a.label.localeCompare(b.label)).slice(0,6);
+  $('#pick-'+k).innerHTML=results.map(({label})=>`<button class="topic" type="button" data-action="addTopic" data-kind="${k}" data-key="${esc(label)}">+ ${esc(label)}</button>`).join('');
+}
+function drawTopics(k){
+  $('#chosen-'+k).innerHTML=edits[k].map((t,i)=>`<button type="button" class="topic shared" data-action="removeTopic" data-kind="${k}" data-index="${i}" aria-label="Remove ${esc(t)}">${esc(t)} ${icon('x')}</button>`).join('');
+  topicSuggestions(k);
+}
+function addTopic(k,custom) {
+  const c=typesOfTags[k], el=$('#'+c.input);
+  const parts=custom!==undefined?[custom]:el.value.split(/[\n;·]+/);
+  const next=[...edits[k]];
+  for(const s of parts) {
+    const t=s.trim().replace(/\s+/g,' ');
+    if(!t || next.some(a=>tagKey(a)===tagKey(t)))continue;
+    if(t.length>100 || next.length>=c.max){
+      fail(`Keep ${c.title.toLowerCase()} to ${c.max} entries of up to 100 characters each.`);
+      return false;
+    }
+    next.push(t);
+  }
+  edits[k]=next;
+  el.value='';
+  $('#error').textContent='';
+  drawTopics(k);
+  return true;
+}
+
+
 function avatar(p) {
   if (demo && p.photo?.startsWith('data:image/jpeg;base64,')) return `<img class="avatar" alt="" src="${esc(p.photo)}">`;
   const tones = [['#cfe9df','#15544a'],['#f8d9c6','#884120'],['#f5e7bf','#695325'],['#d6e4f5','#344b7a'],['#ebe0f4','#704081']];
@@ -106,7 +192,7 @@ async function refresh(focusKey) {
     }
     groups = [...table.values()].sort((a,b) => b.people.length-a.people.length || a.name.localeCompare(b.name));
     selected = focusKey === undefined && demo ? groups.find(isMumbai) : lookup(focusKey);
-    $('#myPlaces').innerHTML = mine ? icon('edit')+'My cities' : icon('plus')+'Add yourself';
+    $('#myPlaces').innerHTML = mine ? icon('edit')+'My profile' : icon('plus')+'Add yourself';
     $('#myPlaces').disabled = query.disabled = false;
     if (demo) {
       $('.share').dataset.action = 'about';
@@ -126,9 +212,13 @@ function cityRow(g, action='city') {
     ${g.people.length ? `<b class="num">${g.people.length}</b>` : ''}${icon('next')}</button>`;
 }
 function personRow(p) {
+  const q=query.value.trim();
+  const matched=q && fullTags(p).find(t=>tagMatch(t,q));
+  const together=common(p);
+  const subtitle=matched || (together.length?'Both · '+together[0]:labelsFor(p,'groups')[0]);
   return `<button type="button" class="row" data-action="person" data-id="${esc(p.id)}">${avatar(p)}
     <span class="flex"><b>${esc(p.name)}${p.mine?' (you)':''}</b>
-    <small>${esc([p.trip,...p.places.map(x=>x.city)].filter(Boolean).join(' · '))}</small></span>${icon('next')}</button>`;
+    <small>${esc([subtitle,...p.places.map(x=>x.city)].filter(Boolean).join(' · '))}</small></span>${icon('next')}</button>`;
 }
 function status(pin) {
   return `<div class="badges">${pin.meet ? icon('meet')+'Meet up' : ''}${pin.tips ? icon('tip')+'Local tips' : ''}</div>`;
@@ -143,7 +233,7 @@ function card(p, g) {
     <button class="round reach" data-action="${p.mine?'edit':can?'chat':'person'}" data-id="${esc(p.id)}"
       aria-label="${p.mine?'Edit':can?'Draft a message to':'View'} ${esc(p.name)}">${icon(p.mine?'edit':can?'chat':'next')}</button>
     <div class="details">${pin.note ? `<p>${esc(pin.note)}</p>` : ''}
-    <div class="meta">${p.trip ? `<button class="trip" data-action="trip" data-id="${esc(p.id)}">${icon('plane')}${esc(p.trip)}</button>` : ''}
+    <div class="meta">${cardTopics(p)}
       ${status(pin)}</div>
     ${recs || p.mine ? `<button class="link" data-action="person" data-id="${esc(p.id)}">${recs?recs+' recommendation'+(recs===1?'':'s'):'Add a recommendation'} ${icon('next')}</button>`:''}
     </div></article>`;
@@ -163,6 +253,7 @@ function destination(g) {
       `<button data-action="filter" data-filter="${k}" aria-pressed="${filter===k}">${v}</button>`).join('')}</div></div>` : ''}
     ${people.map(p=>card(p,g)).join('') || `<div class="empty"><h2>${g.people.length?'No matches for that filter':'Nobody here yet'}</h2>
     ${g.people.length?'<button class="link" data-action="reset">Show all classmates</button>':'<p>Someone in the group might still know the city.</p>'}
+    ${!g.people.length && !blocked() && (mine?.places.length||0)<32 ? `<button data-action="listHere" class="primary">${icon('plus')}Add this city to my profile</button>` : ''}
     <button data-action="ask" class="secondary">${icon('chat')}Ask the J-Term chat</button></div>`}`;
 }
 function home() {
@@ -179,7 +270,7 @@ function render(focus=false) {
     if (b.tagName==='BUTTON') b.setAttribute('aria-pressed', String(tab === b.dataset.tab));
   });
   let page;
-  if (tab==='people') page = `<h1>Classmates</h1><p>Search by name, city or the trip you took together.</p>` +
+  if (tab==='people') page = `<h1>Classmates</h1><p>Find someone by name, city, class, trip or group.</p>` +
     db.profiles.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(personRow).join('');
   else if (tab==='saved') page = `<h1>Saved cities</h1><p>Only you can see these in this browser.</p>` +
     (saved.map(c=>cityRow(lookup(c.key))).join('') || `<div class="empty">${icon('bookmark')}<h2>Planning a trip?</h2><p>Tap the bookmark on a city to keep it here.</p><button class="secondary" data-action="home">Explore the map</button></div>`);
@@ -212,10 +303,10 @@ function toggleSave() {
 }
 
 
-function showProfile(p) {
+function showProfile(p,match='') {
   const places = p.places.slice().sort((a,b)=>Number(cityKey(b)===selected?.key)-Number(cityKey(a)===selected?.key));
-  dialog(p.name, `<div class="summary">${avatar(p)}<div><b>${esc(p.trip || 'CBS J-Term ’27')}</b><small>${places.length} ${places.length===1?'city':'cities'}</small></div>
-    ${p.mine?'<button class="secondary" data-action="edit">Edit cities</button>':''}</div>`+
+  dialog(p.name, `<div class="summary">${avatar(p)}<div><b>CBS J-Term ’27</b><small>${places.length} ${places.length===1?'city':'cities'}</small></div>
+    ${p.mine?'<button class="secondary" data-action="edit">Edit profile</button>':''}</div>`+profileTopics(p,match)+
     places.map(pin => `<div class="place">
       <button class="placeName" data-action="city" data-key="${esc(cityKey(pin))}">${esc(pin.city)} ${icon('next')}</button>
       <small>${esc(types[pin.pinType]?.[0] || 'Knows the city')} · ${esc(pin.country)}</small>
@@ -231,7 +322,9 @@ function compose(title, value, help, label='Copy message') {
 }
 function chat(p,pin) {
   if (!pin || !(pin.meet || pin.tips)) return showProfile(p);
-  const intro = mine?.trip && norm(mine.trip)===norm(p.trip) ? `It’s ${first(mine)} from ${p.trip}. ` : '';
+  const course=overlap(p,'courses')[0], group=overlap(p,'groups')[0];
+  const intro = course ? `It’s ${first(mine)}. I saw we both took ${course} at CBS. ` :
+    group ? `It’s ${first(mine)} from ${group}. ` : '';
   const greeting = `Hey ${first(p)}! ${intro}I’m heading to ${pin.city} and saw you on the J-Term map. `;
   const ask = pin.meet && (!pin.tips || filter!=='tips') ?
     'Any chance you’ll be around? Would love to grab a drink and catch up.' :
@@ -239,8 +332,8 @@ function chat(p,pin) {
   compose('Message '+first(p),greeting+ask,`Copy this, then look up ${p.name} in the J-Term group and send it privately.`);
 }
 function about() {
-  dialog('About Friend Atlas', `<p>Search a city, a classmate or a trip like Brazil GIP. A coffee cup means they’re up for meeting if you overlap. A compass means they’re happy to share local tips.</p>
-    <h3>Who can see this?</h3><p>${demo?'This offline preview uses fictional profiles. Your changes stay in this browser.':'Anyone with the link can see your name, cities, notes and tips. Share only what you’re comfortable posting. Open this browser to edit or remove your entry.'}</p>
+  dialog('About Friend Atlas', `<p>Search for a city, a classmate, a class or a trip. Tap a class or trip to find everyone who added it. A coffee cup means they’re up for meeting if you overlap. A compass means they’re happy to share local tips.</p>
+    <h3>Who can see this?</h3><p>${demo?'This offline preview uses fictional profiles. Your changes stay in this browser.':'Anyone with the link can see your name, cities, classes, trips, groups, notes and tips. Share only what you’re comfortable posting. Open this browser to edit or remove your entry.'}</p>
     <p>Locations are city-level. We don’t track where you are or collect travel dates.</p>
     ${db?.ownerContact?`<p>Organizer · ${esc(db.ownerContact)}</p>`:''}
     <p class="credits">Map data from Natural Earth. ${demo?'':'<a href="/privacy">Privacy</a>'}</p>`);
@@ -264,16 +357,17 @@ function edit() {
   draft = (mine?.places || []).map(({recommendations,...pin})=>({...pin}));
   const remove = mine ? '<button type="button" class="danger" data-action="delete">Remove my profile</button>' : '';
   if (blocked()) return dialog('My cities',`<p>${esc(blocked())}</p>${remove}<p id="error" role="alert"></p>`);
-  dialog(mine?'My cities':'Add yourself', `<form id="profile">
+  dialog(mine?'My profile':'Add yourself', `<form id="profile">
     <p class="hint">${demo?'Private preview. Only this browser sees what you add.':'Anyone with the link can see your entry. Use this browser to edit it later. Leave out phone numbers, addresses and travel dates.'}</p>
     <label>Your name<input id="name" autocomplete="name" required maxlength="100" value="${esc(mine?.name)}" placeholder="First and last name"></label>
-    <label>Trip or group (optional)<input id="trip" maxlength="100" value="${esc(mine?.trip)}" placeholder="Brazil GIP, Cluster C…"></label>
     <div id="draft"></div>
     <label id="addLabel">Add a city<input id="addCity" autocomplete="off" maxlength="100" placeholder="Search for your hometown or a city you visit"></label>
     <div id="choices" hidden></div>
-    <p class="hint">Add as many cities as you like, up to 32. Check only the things you’d welcome a message about.</p>
-    ${formEnd('Save my cities')}${remove}</form>`);
+    <p class="hint">One city is enough. Only check what you’d like to hear from people about.</p>
+    ${optionalEditor()}
+    ${formEnd(mine?'Save changes':'Add me to the map')}${remove}</form>`);
   renderDraft();
+  for(const k of Object.keys(typesOfTags))drawTopics(k);
 }
 function renderDraft() {
   $('#draft').innerHTML = draft.map((pin,i) => `<fieldset data-index="${i}">
@@ -316,7 +410,9 @@ async function submit(form, deleting=false) {
     if (!deleting && !places.length) return fail('Add a city or use Remove my profile.');
     const removed = (mine?.places || []).filter(pin=>!places.some(x=>x.id===pin.id));
     if (removed.length && !confirm(`Remove ${deleting?'your profile':removed.map(x=>x.city).join(', ')} and all recommendations for ${removed.length===1?'this city':'these cities'}? This cannot be undone.`)) return;
-    body = {name:deleting?'':$('#name').value.trim(),trip:deleting?'':$('#trip').value.trim(),places,removedIds:removed.map(p=>p.id)};
+    if (!deleting && (!addTopic('groups') || !addTopic('courses'))) return;
+    body = {name:deleting?'':$('#name').value.trim(),trip:deleting?'':edits.groups[0] || '',
+      ...(!deleting ? edits : {}),places,removedIds:removed.map(p=>p.id)};
     key = places.length ? cityKey(places.find(p=>!p.id) || places[0]) : null;
   }
   busy = true;
@@ -346,7 +442,7 @@ function search(input) {
   const text = norm(input.value);
   if (!text || !db) { host.hidden=true; return; }
   const term = Object.hasOwn(aliases,text) ? aliases[text] : text;
-  const people = editing ? [] : db.profiles.filter(p=>norm(p.name+' '+p.trip).includes(text)).slice(0,20);
+  const people = editing ? [] : db.profiles.filter(p=>norm(p.name).includes(text) || fullTags(p).some(t=>tagMatch(t,text)));
   const cities = groups.filter(g=>[text,term].some(s=>norm(g.name+', '+g.country).includes(s))).slice(0,10);
   host.hidden=false;
   function show(extra=[],message='') {
@@ -374,6 +470,7 @@ function search(input) {
 document.addEventListener('input', e=>{
   const el = e.target;
   if (el===query || el.id==='addCity') search(el);
+  if (el.dataset.topic) topicSuggestions(el.dataset.topic);
   if (el.dataset.field) {
     const pin = draft[Number(el.closest('fieldset').dataset.index)];
     pin[el.dataset.field] = el.type==='checkbox' ? el.checked : el.value;
@@ -382,6 +479,9 @@ document.addEventListener('input', e=>{
 query.addEventListener('focus',()=>search(query));
 modal.addEventListener('cancel',e=>{ if (busy) e.preventDefault(); });
 document.addEventListener('keydown',e=>{
+  if (e.key==='Enter' && e.target.dataset?.topic && !e.isComposing){
+    e.preventDefault(); addTopic(e.target.dataset.topic); return;
+  }
   if (e.key==='/' && !modal.open && e.target!==query && !e.metaKey && !e.ctrlKey) {
     e.preventDefault(); query.focus();
   }
@@ -409,12 +509,21 @@ document.addEventListener('click',async e=>{
   switch (action) {
     case 'home': case 'world': openView(null); break;
     case 'tab': openView(null,b.dataset.tab); break;
-    case 'city': openView(lookup(key)); break;
+    case 'city': openView(lookup(key) || (selected?.key===key ? selected : null)); break;
     case 'save': toggleSave(); break;
     case 'clear': resetSearch(); query.focus(); break;
     case 'filter': case 'reset': filter = b.dataset.filter || 'all'; render(); break;
-    case 'person': resetSearch(); showProfile(byId(id)); break;
-    case 'trip': query.value=byId(id).trip; query.focus(); search(query); break;
+    case 'person': {
+      const match=query.value; resetSearch(); showProfile(byId(id),match); break;
+    }
+    case 'trip':
+      if(modal.open)modal.close();
+      query.value=key || byId(id).trip;
+      query.focus(); search(query); break;
+    case 'addTopic': addTopic(b.dataset.kind,key); break;
+    case 'removeTopic':
+      edits[b.dataset.kind].splice(Number(b.dataset.index),1);
+      drawTopics(b.dataset.kind); break;
     case 'chat': {
       const p=byId(id);
       chat(p,pin ? p.places.find(x=>x.id===Number(pin)) : at(p,selected));
@@ -432,6 +541,12 @@ document.addEventListener('click',async e=>{
     }
     case 'example': dialog('A trip to Mumbai', `<div class="hero illustrated">${art()}</div><p class="kicker">Example · Brazil GIP</p><p>You spent a day together in Brazil. Three years later, you’re going to Mumbai and up pops a classmate you’d forgotten grew up there.</p><blockquote>“I’m back a few times a year. Text me if you’re in town!”</blockquote><p>That’s your invitation. Look them up in the J-Term group and say hi.</p><button class="primary full" data-action="edit">Add your cities</button>`); break;
     case 'edit': resetSearch(); edit(); break;
+    case 'listHere':
+      if(selected && !blocked()){
+        resetSearch(); edit(); addCity(selected);
+        if(!mine) $('#name').focus();
+      }
+      break;
     case 'choose': addCity(editSuggestions.find(g=>g.key===key)); break;
     case 'remove': draft.splice(Number(b.dataset.index),1); renderDraft(); break;
     case 'delete': await submit(null,true); break;
@@ -440,6 +555,8 @@ document.addEventListener('click',async e=>{
 });
 async function init() {
   query.disabled = true;
+  query.placeholder='Search cities, people, classes or trips';
+  query.setAttribute('aria-label','Search for a city, classmate, class or trip');
   if (!demo && header.has('admin')) {
     try { await api('/api/jterm/claim-owner','POST',{key:header.get('admin')}); }
     catch (e) { toast(e.message); }

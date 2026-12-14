@@ -45,6 +45,7 @@ async function initialize() {
           lat DOUBLE PRECISION NOT NULL, lng DOUBLE PRECISION NOT NULL, note VARCHAR(500),
           color VARCHAR(7), referred_by VARCHAR(100), pin_type VARCHAR(20) DEFAULT 'current',
           jterm_trip VARCHAR(100), jterm_meet BOOLEAN, jterm_tips BOOLEAN,
+          jterm_courses TEXT, jterm_groups TEXT,
           added_by_owner BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT NOW(),
           updated_at TIMESTAMPTZ DEFAULT NOW()
         );
@@ -149,6 +150,8 @@ async function initialize() {
       ALTER TABLE friends ADD COLUMN IF NOT EXISTS jterm_trip VARCHAR(100);
       ALTER TABLE friends ADD COLUMN IF NOT EXISTS jterm_meet BOOLEAN;
       ALTER TABLE friends ADD COLUMN IF NOT EXISTS jterm_tips BOOLEAN;
+      ALTER TABLE friends ADD COLUMN IF NOT EXISTS jterm_courses TEXT;
+      ALTER TABLE friends ADD COLUMN IF NOT EXISTS jterm_groups TEXT;
 
       -- Drop the old unique constraint that limited 1 pin per (atlas, user) — now multiple pins per person are allowed
       DO $$ BEGIN
