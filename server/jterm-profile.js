@@ -43,6 +43,23 @@ function profileId(atlas, row) {
   return crypto.createHash('sha256').update(JSON.stringify([atlas.id, ...key])).digest('hex').slice(0, 32);
 }
 
+// Read structured labels once per person. Older profiles may have only a
+// single trip field or a middle-dot list. Commas can be part of a place name.
+function legacyGroups(trip) {
+  return [...new Set(trip.split(' · ').map(s => s.trim()).filter(Boolean))];
+}
+
+function readLabels(raw) {
+  if (!raw) return undefined;
+  try {
+    const list = JSON.parse(raw);
+    if (Array.isArray(list) && list.every(s => typeof s === 'string')) return list;
+  } catch {
+    // One invalid legacy value must not break the whole directory.
+  }
+  return undefined;
+}
+
 async function directory(atlas, session) {
   const rows = await db.getFriendsByAtlas(atlas.id);
   const recs = await db.getRecsForFriends(rows.map(r => r.id));
@@ -58,6 +75,8 @@ async function directory(atlas, session) {
     }
     const profile = grouped.get(id);
     if (!profile.trip && row.jterm_trip) profile.trip = row.jterm_trip;
+    profile.courses ??= readLabels(row.jterm_courses);
+    profile.groups ??= readLabels(row.jterm_groups);
     profile.places.push({
       id: row.id, city: row.city, country: row.country || '',
       lat: Number(row.lat), lng: Number(row.lng), pinType: row.pin_type || 'current',
@@ -66,6 +85,10 @@ async function directory(atlas, session) {
         name, note: note || '', category, url: /^https?:\/\//i.test(url || '') ? url : null,
       })),
     });
+  }
+  for (const profile of grouped.values()) {
+    profile.courses ??= [];
+    profile.groups ??= legacyGroups(profile.trip);
   }
   return {
     profiles: Array.from(grouped.values()),
@@ -91,6 +114,21 @@ function text(value, max, field, required = false) {
   return value;
 }
 
+function labels(values, max, field) {
+  if (values === undefined) return undefined;
+  check(Array.isArray(values), 'Provide ' + field + ' as a list.');
+  const unique = new Map();
+  for (const value of values) {
+    check(typeof value === 'string' && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/u.test(value),
+      'Each entry in ' + field + ' must be a single line of text.');
+    const label = text(value, 100, 'label', true).replace(/\s+/gu, ' ');
+    const key = label.normalize('NFC').toLowerCase();
+    if (!unique.has(key)) unique.set(key, label);
+    check(unique.size <= max, 'You can add up to ' + max + ' ' + field + '.');
+  }
+  return [...unique.values()];
+}
+
 function validId(id) {
   return Number.isInteger(id) && id > 0 && id <= 2147483647;
 }
@@ -104,6 +142,8 @@ function validate(body) {
   check(removedIds.every(validId), 'Invalid entry to remove.');
   const name = text(body.name, 100, 'name', places.length > 0);
   const trip = body.trip === undefined ? undefined : text(body.trip, 100, 'trip or group');
+  const courses = labels(body.courses, 40, 'classes');
+  const groups = labels(body.groups, 20, 'trips and groups');
   const ids = new Set(removedIds);
   check(ids.size === removedIds.length, 'Duplicate removal.');
   const pins = places.map(p => {
@@ -124,11 +164,11 @@ function validate(body) {
       meet: p.meet, tips: p.tips, note: p.note === undefined ? undefined : text(p.note, 500, 'note'),
     };
   });
-  return { name, trip, pins, ids, removedIds };
+  return { name, trip, courses, groups, pins, ids, removedIds };
 }
 
 async function saveProfile(atlasId, session, body) {
-  const { name, trip, pins, ids, removedIds } = validate(body);
+  const { name, trip, courses, groups, pins, ids, removedIds } = validate(body);
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
@@ -169,13 +209,40 @@ async function saveProfile(atlasId, session, body) {
     check(!additions || rows.length + additions - removedIds.length <= MAX_PLACES,
       `Keep your list to ${MAX_PLACES} cities or fewer.`);
 
+    // Use the whole owned profile, including pins about to be removed, so a
+    // city replacement or a partial save from an older client keeps its lists.
+    const savedTrip = rows.find(r => r.jterm_trip)?.jterm_trip || null;
+    const savedCourses = rows.find(r => r.jterm_courses)?.jterm_courses ?? null;
+    const savedGroups = rows.find(r => r.jterm_groups)?.jterm_groups ?? null;
+    const courseData = courses === undefined ? savedCourses : JSON.stringify(courses);
+    let groupData = savedGroups;
+    let group = trip === undefined ? savedTrip : trip || null;
+    if (groups !== undefined) {
+      groupData = JSON.stringify(groups);
+      group = groups[0] || null;
+    } else if (groupData && group !== savedTrip) {
+      // Legacy editors can change only the first visible label.
+      const tail = (readLabels(groupData) || []).slice(1);
+      const updated = labels(group ? [group, ...tail] : tail, 20, 'trips and groups');
+      groupData = JSON.stringify(updated);
+      group = updated[0] || null;
+    }
+
     // Keep the original friends.id and its recommendations on every edit.
-    const group = trip === undefined ? rows.find(r => r.jterm_trip)?.jterm_trip || null : trip || null;
     if (pins.length && kept.length) {
       await client.query(
-        `UPDATE friends SET name = $1, jterm_trip = $2, updated_at = NOW()
-         WHERE atlas_id = $3 AND session_id = $4 AND added_by_owner = false`,
-        [name, group, atlasId, session]
+        `UPDATE friends SET name = $1, jterm_trip = $2, jterm_courses = $3, jterm_groups = $4, updated_at = NOW()
+         WHERE atlas_id = $5 AND session_id = $6 AND added_by_owner = false`,
+        [name, group, courseData, groupData, atlasId, session]
+      );
+    } else if (kept.length && kept.some(r => r.jterm_trip !== savedTrip ||
+        r.jterm_courses !== savedCourses || r.jterm_groups !== savedGroups)) {
+      // Withdrawal only. If the remaining cities came from the legacy form,
+      // keep existing labels, never new values from a deletion request.
+      await client.query(
+        `UPDATE friends SET jterm_trip = $1, jterm_courses = $2, jterm_groups = $3
+         WHERE atlas_id = $4 AND session_id = $5 AND added_by_owner = false`,
+        [savedTrip, savedCourses, savedGroups, atlasId, session]
       );
     }
     for (const pin of pins) {
@@ -184,20 +251,20 @@ async function saveProfile(atlasId, session, body) {
       const meet = pin.meet === undefined ? old?.jterm_meet : pin.meet;
       const tips = pin.tips === undefined ? old?.jterm_tips : pin.tips;
       const params = [atlasId, session, name, group, pin.city, pin.country || null, pin.lat,
-        pin.lng, pin.pinType, note || null, meet ?? null, tips ?? null];
+        pin.lng, pin.pinType, note || null, meet ?? null, tips ?? null, courseData, groupData];
       if (old) {
         await client.query(
           `UPDATE friends SET name = $3, jterm_trip = $4, city = $5, country = $6,
              lat = $7, lng = $8, pin_type = $9, note = $10, jterm_meet = $11,
-             jterm_tips = $12, updated_at = NOW()
-           WHERE atlas_id = $1 AND session_id = $2 AND id = $13 AND added_by_owner = false`,
+             jterm_tips = $12, jterm_courses = $13, jterm_groups = $14, updated_at = NOW()
+           WHERE atlas_id = $1 AND session_id = $2 AND id = $15 AND added_by_owner = false`,
           [...params, pin.id]
         );
       } else {
         await client.query(
           `INSERT INTO friends (atlas_id, session_id, name, jterm_trip, city, country,
-             lat, lng, pin_type, note, jterm_meet, jterm_tips, referred_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'jterm')`,
+             lat, lng, pin_type, note, jterm_meet, jterm_tips, jterm_courses, jterm_groups, referred_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'jterm')`,
           params
         );
       }
