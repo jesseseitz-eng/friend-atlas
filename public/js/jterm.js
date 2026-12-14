@@ -2,6 +2,7 @@
 'use strict';
 const $=s=>document.querySelector(s);
 const ICONS={
+ moon:'M21 13.3A9.3 9.3 0 1 1 10.7 3 7.5 7.5 0 0 0 21 13.3Z',
  share:'M12 15V2m-5 5 5-5 5 5M5 10H3v11h18V10h-2',back:'M20 12H4l7-7m-7 7 7 7',next:'M9 6l6 6-6 6',
  map:'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15M15 6v15',
  people:'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12.5 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 3a4 4 0 0 1 0 8M17 14a6 6 0 0 1 5 6v1',
@@ -36,6 +37,8 @@ const types = {
 };
 const recTypes = {eat:'Food', drink:'Drinks', coffee:'Coffee', do:'Things to do', stay:'Stay', tip:'Tip'};
 const header = new URLSearchParams(location.hash.slice(1));
+const requestedTrip = new URLSearchParams(location.search).get('trip') || '';
+let inviteTrip, joinedPin;
 const contributionToken = header.get('invite') || undefined;
 if (!demo && (header.has('admin') || contributionToken)) history.replaceState(null, '', location.pathname);
 let db, mine, groups, selected, draft, saved = [], timer, busy = false;
@@ -119,6 +122,11 @@ function topicSuggestions(k) {
 function drawTopics(k){
   $('#chosen-'+k).innerHTML=edits[k].map((t,i)=>`<button type="button" class="topic shared" data-action="removeTopic" data-kind="${k}" data-index="${i}" aria-label="Remove ${esc(t)}">${esc(t)} ${icon('x')}</button>`).join('');
   topicSuggestions(k);
+  if (k==='groups' && $('#inviteTopic')) {
+    const added = edits.groups.some(t=>tagKey(t)===tagKey(inviteTrip));
+    $('#inviteTopic').setAttribute('aria-pressed',String(added));
+    $('#inviteTopic').innerHTML = icon(added?'check':'plus') + esc(inviteTrip) + (added?' · Added':'');
+  }
 }
 function addTopic(k,custom) {
   const c=typesOfTags[k], el=$('#'+c.input);
@@ -181,6 +189,9 @@ async function refresh(focusKey) {
   try {
     db = await api('/api/jterm/profiles');
     mine = db.profiles.find(p => p.mine);
+    // An invitation may suggest an existing group. Only a deliberate tap adds it.
+    inviteTrip = requestedTrip.trim() && requestedTrip.length<=100
+      ? db.profiles.flatMap(p=>labelsFor(p,'groups')).find(t=>tagKey(t)===tagKey(requestedTrip)) : '';
     const table = new Map();
     for (const p of db.profiles) {
       for (const pin of p.places) {
@@ -251,17 +262,48 @@ function destination(g) {
     ${g.people.length ? `<div class="filters"><h2>${count(g.people.length)}</h2>
     <div>${Object.entries({all:'All',meet:'Meet up',tips:'Local tips'}).map(([k,v])=>
       `<button data-action="filter" data-filter="${k}" aria-pressed="${filter===k}">${v}</button>`).join('')}</div></div>` : ''}
+    ${welcome(g)}
     ${people.map(p=>card(p,g)).join('') || `<div class="empty"><h2>${g.people.length?'No matches for that filter':'Nobody here yet'}</h2>
     ${g.people.length?'<button class="link" data-action="reset">Show all classmates</button>':'<p>Someone in the group might still know the city.</p>'}
     ${!g.people.length && !blocked() && (mine?.places.length||0)<32 ? `<button data-action="listHere" class="primary">${icon('plus')}Add this city to my profile</button>` : ''}
     <button data-action="ask" class="secondary">${icon('chat')}Ask the J-Term chat</button></div>`}`;
 }
+function welcome(g) {
+  const pin = mine && at(mine,g);
+  if (!pin || pin.id!==joinedPin || blocked()) return '';
+  return `<section class="invite welcome">
+    <button class="round" data-action="dismiss" aria-label="Dismiss suggestion">${icon('x')}</button>
+    <div class="kicker">You’re on the map</div>
+    <h2>What would you tell a friend that Google wouldn’t?</h2>
+    <div class="topics">
+      <button class="topic" data-action="recommend" data-pin="${pin.id}" data-kind="tip">${icon('tip')}A local tip</button>
+      <button class="topic" data-action="recommend" data-pin="${pin.id}" data-kind="night">${icon('moon')}A night out</button>
+    </div>
+  </section>`;
+}
+function tripInvite() {
+  if(!inviteTrip) return '';
+  const matches = p=>labelsFor(p,'groups').some(t=>tagKey(t)===tagKey(inviteTrip));
+  const member = matches(mine);
+  const people = db.profiles.filter(matches);
+  return `<section class="invite"><div class="kicker">CBS J-Term ’27</div>
+    <h1>${esc(inviteTrip)}</h1>
+    <p>${member?'Find each other again after the trip.':'Where should we hit you up after the trip? Add your name and one city.'}</p>
+    ${!member&&!blocked()?`<button class="primary" data-action="edit">${icon('plus')}${mine?'Add trip to my profile':'Add my city'}</button>`:''}
+    <button class="link" data-action="trip" data-key="${esc(inviteTrip)}">See ${count(people.length)} ${icon('next')}</button>
+  </section>`;
+}
 function home() {
+  const invite = tripInvite();
+  if (invite) return invite + cityList();
   return `<div class="intro"><p class="kicker">Columbia Business School · J-Term ’27</p>
     <h1>Where are you headed?</h1><p>Find classmates who live there, grew up there or keep going back.</p></div>
     ${db.profiles.length<4 ? `<button class="hero illustrated teaser" data-action="example">${art()}
       <span class="kicker">See an example</span><strong>A trip to Mumbai ${icon('next')}</strong></button>`:''}
-    ${groups.length ? `<h2 class="sectionTitle">${groups.length} ${groups.length===1?'city':'cities'} <small>${count(db.profiles.length)}</small></h2>` : '<button class="primary" data-action="edit">Add the first city</button>'}
+    ${cityList()}`;
+}
+function cityList() {
+  return `${groups.length ? `<h2 class="sectionTitle">${groups.length} ${groups.length===1?'city':'cities'} <small>${count(db.profiles.length)}</small></h2>` : '<button class="primary" data-action="edit">Add the first city</button>'}
     ${groups.map(g=>cityRow(g)).join('')}`;
 }
 function render(focus=false) {
@@ -303,6 +345,26 @@ function toggleSave() {
 }
 
 
+function recommendationList(pin, own) {
+  const recs=pin.recommendations;
+  function row(r) {
+    const name = /^https?:\/\//i.test(r.url||'') ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.name)}</a>` : esc(r.name);
+    return `<div class="rec">
+      ${own && Number.isInteger(r.id) ? `<button class="round change" data-action="editRec" data-pin="${pin.id}" data-rec="${r.id}" aria-label="Edit ${esc(r.name)}">${icon('edit')}</button>` : ''}
+      <b>${recs.length<=5?esc(recTypes[r.category] || 'Tip')+' · ':''}${name}</b>
+      ${r.note?`<p>${esc(r.note)}</p>`:''}</div>`;
+  }
+  if (recs.length<=5) return recs.map(row).join('');
+  const sections = new Map();
+  for (const r of recs) {
+    const label=Object.hasOwn(recTypes,r.category)?recTypes[r.category]:'Tip';
+    if(!sections.has(label)) sections.set(label,[]);
+    sections.get(label).push(r);
+  }
+  return `<div class="recGroups">${[...sections].map(([label,list])=>
+    `<details><summary>${esc(label)} <span>${list.length}</span><small>${list.slice(0,3).map(r=>esc(r.name)).join(' · ')}</small></summary>${list.map(row).join('')}</details>`
+  ).join('')}</div>`;
+}
 function showProfile(p,match='') {
   const places = p.places.slice().sort((a,b)=>Number(cityKey(b)===selected?.key)-Number(cityKey(a)===selected?.key));
   dialog(p.name, `<div class="summary">${avatar(p)}<div><b>CBS J-Term ’27</b><small>${places.length} ${places.length===1?'city':'cities'}</small></div>
@@ -311,9 +373,9 @@ function showProfile(p,match='') {
       <button class="placeName" data-action="city" data-key="${esc(cityKey(pin))}">${esc(pin.city)} ${icon('next')}</button>
       <small>${esc(types[pin.pinType]?.[0] || 'Knows the city')} · ${esc(pin.country)}</small>
       ${pin.note?`<p>${esc(pin.note)}</p>`:''}${status(pin)}
-      ${pin.recommendations.map(r=>`<div class="rec"><b>${esc(recTypes[r.category] || 'Tip')} · ${/^https?:\/\//i.test(r.url||'') ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.name)}</a>` : esc(r.name)}</b>${r.note?`<p>${esc(r.note)}</p>`:''}</div>`).join('')}
       ${p.mine ? `<button class="link" data-action="recommend" data-pin="${Number(pin.id)}">${icon('plus')}Add a recommendation</button>` :
         (pin.meet || pin.tips ? `<button class="link" data-action="chat" data-id="${esc(p.id)}" data-pin="${Number(pin.id)}">${icon('chat')}Message ${esc(first(p))}</button>` : '')}
+      ${recommendationList(pin,p.mine)}
       </div>`).join(''));
 }
 function compose(title, value, help, label='Copy message') {
@@ -344,28 +406,40 @@ function blocked() {
   return '';
 }
 const formEnd = label => `<p id="error" role="alert"></p><button class="primary full" type="submit">${label}</button>`;
-function recommend(pin) {
-  if (blocked()) return dialog('Contributions paused',`<p>${esc(blocked())}</p>`);
-  dialog('A tip for '+pin.city, `<form id="recommend" data-pin="${pin.id}">
-    <label>Place or tip<input name="name" maxlength="160" required placeholder="A favorite restaurant, walk or neighborhood"></label>
-    <label>Category<select name="category">${Object.entries(recTypes).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
-    <label>Note (optional)<textarea name="note" rows="3" maxlength="500"></textarea></label>
-    <p class="hint">${demo?'Saved only in this browser.':'Everyone with the link can read this. To remove a published tip, you’ll need to remove the city.'}</p>
-    ${formEnd('Save recommendation')}</form>`);
+function recommend(pin, rec, kind) {
+  if (!pin) return;
+  const locked = blocked();
+  if (locked && !rec) return dialog('Contributions paused',`<p>${esc(locked)}</p>`);
+  const night = kind==='night';
+  const category = rec?.category || (night?'do':'tip');
+  dialog(rec?'Edit recommendation':(night?'A night out in ':'A tip for ')+pin.city, `<form id="recommend" data-pin="${pin.id}" data-rec="${rec?.id || ''}">
+    ${!rec?`<p class="hint">${night?'Where would you start, and where would you take us next?':'What would you tell a friend that Google wouldn’t?'}</p>
+      <div class="topics prompts"><button type="button" class="topic" data-action="format" data-kind="tip" aria-pressed="${!night}">Local tip</button><button type="button" class="topic" data-action="format" data-kind="night" aria-pressed="${night}">Night out</button></div>`:''}
+    <label>${night?'Your stops':'Place or tip'}<input name="name" maxlength="160" required placeholder="${night?'Dinner → vinyl bar → dancing':'A favorite spot or local secret'}" value="${esc(rec?.name)}"></label>
+    <label>Category<select name="category">${Object.entries(recTypes).map(([k,v])=>`<option value="${k}" ${category===k?'selected':''}>${v}</option>`).join('')}</select></label>
+    <label>${night?'How to do it':'Why go?'} (optional)<textarea name="note" rows="3" maxlength="500" placeholder="${night?'Dinner first, then a tiny vinyl bar. Go early to get a seat.':'Best time, what to order or who to bring'}">${esc(rec?.note)}</textarea></label>
+    <p class="hint">${esc(locked || (demo?'Saved only in this browser.':'Anyone with the link can read this.'))}</p>
+    ${locked?'<p id="error" role="alert"></p>':formEnd(rec?'Save changes':'Save recommendation')}
+    ${rec?'<button class="danger" data-action="deleteRec" type="button">Remove this recommendation</button>':''}</form>`);
 }
 function edit() {
   draft = (mine?.places || []).map(({recommendations,...pin})=>({...pin}));
   const remove = mine ? '<button type="button" class="danger" data-action="delete">Remove my profile</button>' : '';
-  if (blocked()) return dialog('My cities',`<p>${esc(blocked())}</p>${remove}<p id="error" role="alert"></p>`);
+  const myTips=mine?`<button type="button" class="link myTips" data-action="person" data-id="${esc(mine.id)}">${icon('tip')}View profile & manage tips ${icon('next')}</button>`:'';
+  if (blocked()) return dialog('My cities',`<p>${esc(blocked())}</p>${myTips}${remove}<p id="error" role="alert"></p>`);
+  const suggest = inviteTrip && !labelsFor(mine,'groups').some(t=>tagKey(t)===tagKey(inviteTrip));
   dialog(mine?'My profile':'Add yourself', `<form id="profile">
-    <p class="hint">${demo?'Private preview. Only this browser sees what you add.':'Anyone with the link can see your entry. Use this browser to edit it later. Leave out phone numbers, addresses and travel dates.'}</p>
-    <label>Your name<input id="name" autocomplete="name" required maxlength="100" value="${esc(mine?.name)}" placeholder="First and last name"></label>
+    ${myTips}
+    ${suggest?`<div class="tripChoice"><button class="topic" id="inviteTopic" type="button" data-action="inviteTopic"></button><small>Optional · Find each other later</small></div>`:''}
+    <label>Your name<input id="name" name="name" autocomplete="name" enterkeyhint="${mine?'done':'next'}" required maxlength="100" value="${esc(mine?.name)}" placeholder="First and last name"></label>
     <div id="draft"></div>
-    <label id="addLabel">Add a city<input id="addCity" autocomplete="off" maxlength="100" placeholder="Search for your hometown or a city you visit"></label>
+    <button type="button" class="link" id="moreCities" data-action="moreCities" hidden>${icon('plus')}Add another city</button>
+    <label id="addLabel"><span id="cityLabel">Your hometown or a city you know</span><input id="addCity" autocomplete="off" enterkeyhint="done" maxlength="100" placeholder="Start typing a city"></label>
     <div id="choices" hidden></div>
-    <p class="hint">One city is enough. Only check what you’d like to hear from people about.</p>
-    ${optionalEditor()}
-    ${formEnd(mine?'Save changes':'Add me to the map')}${remove}</form>`);
+    ${mine?optionalEditor():''}
+    <p class="hint">${demo?'Private preview. Only this browser sees what you add.':'Anyone with the link can see your entry. Use this browser to edit it later.'}</p>
+    ${formEnd(mine?'Save changes':'Add me to the map')}
+    ${mine?remove:optionalEditor()}</form>`);
   renderDraft();
   for(const k of Object.keys(typesOfTags))drawTopics(k);
 }
@@ -375,21 +449,27 @@ function renderDraft() {
     <button type="button" class="round" data-action="remove" data-index="${i}" aria-label="Remove ${esc(pin.city)}">${icon('x')}</button></div>
     <select data-field="pinType" aria-label="Your connection to ${esc(pin.city)}">${Object.entries(types).map(([k,v])=>`<option value="${k}" ${k===pin.pinType?'selected':''}>${v[1]}</option>`).join('')}</select>
     <div class="checks">${['meet','tips'].map(k=>`<label><input type="checkbox" data-field="${k}" ${pin[k]?'checked':''}>${k==='meet'?'Meet up':'Give local tips'}</label>`).join('')}</div>
-    <textarea aria-label="Note for ${esc(pin.city)}" data-field="note" maxlength="500" rows="2" placeholder="Back a few times a year. Text me if you’re in town!">${esc(pin.note)}</textarea>
+    <details class="pinNote" ${pin.note?'open':''}><summary>Add a note</summary>
+      <textarea aria-label="Note for ${esc(pin.city)}" data-field="note" maxlength="500" rows="2" placeholder="Back a few times a year. Text me if you’re in town!">${esc(pin.note)}</textarea>
+    </details>
     </fieldset>`).join('');
-  $('#addLabel').hidden = draft.length>=32;
+  const compact = !mine && draft.length>0 && !$('#addCity').value;
+  $('#moreCities').hidden = !compact || draft.length>=32;
+  $('#addLabel').hidden = compact || draft.length>=32;
+  $('#cityLabel').textContent=draft.length?'Add another city':'Your hometown or a city you know';
 }
 function addCity(g) {
   const input = $('#addCity');
   if (draft.some(x=>cityKey(x)===g.key)) return fail('You already have that city.');
   const old = mine?.places.find(x=>cityKey(x)===g.key);
-  const pin = old ? {...old} : {city:g.name,country:g.country,lat:g.lat,lng:g.lng,pinType:draft.length?'often':'hometown',meet:false,tips:false,note:''};
+  const pin = old ? {...old} : {city:g.name,country:g.country,lat:g.lat,lng:g.lng,pinType:'know',meet:false,tips:false,note:''};
   delete pin.recommendations;
   draft.push(pin);
   input.value = '';
   $('#choices').hidden = true;
   $('#error').textContent = '';
   renderDraft();
+  input.blur();
   $('#draft').lastElementChild.scrollIntoView({block:'nearest'});
 }
 function fail(text) {
@@ -400,14 +480,23 @@ async function submit(form, deleting=false) {
   if (busy) return;
   let body, key;
   const rec = form?.id==='recommend';
+  const recId = rec && Number(form.dataset.rec);
+  const joining = !mine && !rec && !deleting;
   if (rec) {
     body = Object.fromEntries(new FormData(form));
     body.friendId = Number(form.dataset.pin);
-    key = cityKey(mine.places.find(pin=>pin.id===body.friendId));
+    const pin=mine.places.find(pin=>pin.id===body.friendId);
+    const original=pin?.recommendations.find(r=>r.id===recId);
+    if(!pin || (recId && !original)) return fail('This tip has changed. Refresh and try again.');
+    if (deleting) {
+      if (!original || !confirm(`Remove “${original.name}” from ${pin.city}? This cannot be undone.`)) return;
+      body={friendId:pin.id};
+    }
+    key = cityKey(pin);
   } else {
     const places = deleting ? [] : draft;
     if (!deleting && $('#addCity').value.trim()) return fail('Pick a city from the results or clear the search before saving.');
-    if (!deleting && !places.length) return fail('Add a city or use Remove my profile.');
+    if (!deleting && !places.length) return fail(mine?'Add a city or use Remove my profile.':'Add a city to get started.');
     const removed = (mine?.places || []).filter(pin=>!places.some(x=>x.id===pin.id));
     if (removed.length && !confirm(`Remove ${deleting?'your profile':removed.map(x=>x.city).join(', ')} and all recommendations for ${removed.length===1?'this city':'these cities'}? This cannot be undone.`)) return;
     if (!deleting && (!addTopic('groups') || !addTopic('courses'))) return;
@@ -418,13 +507,20 @@ async function submit(form, deleting=false) {
   busy = true;
   modal.querySelectorAll('input,button,select,textarea').forEach(el=>el.disabled=true);
   try {
-    await api(rec?'/api/jterm/recommendation':'/api/jterm/profile',rec?'POST':'PUT',{...body,contributionToken});
+    const path = rec ? '/api/jterm/recommendation'+(recId?'/'+recId:'') : '/api/jterm/profile';
+    const method = !rec?'PUT':deleting?'DELETE':recId?'PATCH':'POST';
+    await api(path,method,{...body,contributionToken});
     modal.close();
     resetSearch();
     tab='explore';
     filter='all';
+    joinedPin=null;
     await refresh(key);
-    toast(deleting?'Profile removed':rec?'Recommendation saved':demo?'Saved in this preview':'Your cities are on the map');
+    if (joining && mine && selected && !demo) {
+      joinedPin=at(mine,selected)?.id;
+      render();
+    }
+    toast(rec?(deleting?'Recommendation removed':'Recommendation saved'):deleting?'Profile removed':demo?'Saved in this preview':joining?'You’re on the map':'Changes saved');
   } catch (e) {
     fail(e.message);
   } finally {
@@ -479,6 +575,9 @@ document.addEventListener('input', e=>{
 query.addEventListener('focus',()=>search(query));
 modal.addEventListener('cancel',e=>{ if (busy) e.preventDefault(); });
 document.addEventListener('keydown',e=>{
+  if (e.key==='Enter' && !e.isComposing && e.target.id==='name' && !draft.length) {
+    e.preventDefault(); $('#addCity').focus(); return;
+  }
   if (e.key==='Enter' && e.target.dataset?.topic && !e.isComposing){
     e.preventDefault(); addTopic(e.target.dataset.topic); return;
   }
@@ -487,6 +586,7 @@ document.addEventListener('keydown',e=>{
   }
   if (e.key==='Escape' && !modal.open) { resetSearch(); query.blur(); }
   if (e.target===query || e.target.id==='addCity') {
+    if(e.isComposing) return;
     const target = $(e.target===query?'#matches':'#choices');
     if (!target.hidden && (e.key==='Enter'||e.key==='ArrowDown')) {
       e.preventDefault();
@@ -521,6 +621,15 @@ document.addEventListener('click',async e=>{
       query.value=key || byId(id).trip;
       query.focus(); search(query); break;
     case 'addTopic': addTopic(b.dataset.kind,key); break;
+    case 'inviteTopic': {
+      const idx=edits.groups.findIndex(t=>tagKey(t)===tagKey(inviteTrip));
+      if(idx<0) addTopic('groups',inviteTrip);
+      else { edits.groups.splice(idx,1); drawTopics('groups'); }
+      break;
+    }
+    case 'dismiss': joinedPin=null; b.closest('section').remove(); break;
+    case 'moreCities':
+      b.hidden=true; $('#addLabel').hidden=false; $('#addCity').focus(); break;
     case 'removeTopic':
       edits[b.dataset.kind].splice(Number(b.dataset.index),1);
       drawTopics(b.dataset.kind); break;
@@ -530,7 +639,24 @@ document.addEventListener('click',async e=>{
       break;
     }
     case 'ask': compose('Ask the group',`Anyone from J-Term going to be in ${selected.name} soon, or have a favorite spot there? Would love to catch up if we overlap!`,'Paste this into the J-Term group chat.'); break;
-    case 'share': compose('Share the map',location.origin+'/jterm','Anyone with this link can see the map. Keep it in the J-Term group.'+(db.contributionTokenRequired?' The organizer’s invite is required to add a profile.':''),'Copy link'); break;
+    case 'share': {
+      const url=location.origin+'/jterm';
+      const info='Anyone with the link can see the whole map. Keep it in the J-Term group.'+(db.contributionTokenRequired?' The organizer’s invite is required to add a profile.':'');
+      compose('Share the map',url+(inviteTrip?'?trip='+encodeURIComponent(inviteTrip):''),info,'Copy link');
+      const options=[...new Set([inviteTrip,...labelsFor(mine,'groups')].filter(Boolean))];
+      if (options.length) {
+        const picker=document.createElement('div');
+        picker.className='topics';
+        picker.innerHTML=['',...options].map(t=>`<button class="topic" data-action="shareGroup" data-key="${esc(t)}" aria-pressed="${t===(inviteTrip||'')}">${esc(t||'Whole class')}</button>`).join('');
+        $('#message').before(picker);
+      }
+      break;
+    }
+    case 'shareGroup':
+      $('#message').value=location.origin+'/jterm'+(key?'?trip='+encodeURIComponent(key):'');
+      modal.querySelectorAll('[data-action="shareGroup"]').forEach(el=>el.setAttribute('aria-pressed',String(el===b)));
+      $('#copied').textContent=key?'Suggests the group as an optional tag.':'Nothing gets sent automatically.';
+      break;
     case 'copy': {
       const field=$('#message');
       try {
@@ -550,7 +676,23 @@ document.addEventListener('click',async e=>{
     case 'choose': addCity(editSuggestions.find(g=>g.key===key)); break;
     case 'remove': draft.splice(Number(b.dataset.index),1); renderDraft(); break;
     case 'delete': await submit(null,true); break;
-    case 'recommend': recommend(mine.places.find(x=>x.id===Number(pin))); break;
+    case 'recommend': recommend(mine.places.find(x=>x.id===Number(pin)),null,b.dataset.kind); break;
+    case 'format': {
+      if(b.getAttribute('aria-pressed')==='true') break;
+      const form=$('#recommend');
+      const city=mine.places.find(x=>x.id===Number(form.dataset.pin));
+      const values=Object.fromEntries(new FormData(form));
+      recommend(city,null,b.dataset.kind);
+      for(const name of ['name','note']) $('#recommend [name="'+name+'"]').value=values[name];
+      break;
+    }
+    case 'editRec': {
+      const place=mine.places.find(x=>x.id===Number(pin));
+      const r=place?.recommendations.find(x=>x.id===Number(b.dataset.rec));
+      if (r) recommend(place,r);
+      break;
+    }
+    case 'deleteRec': await submit($('#recommend'),true); break;
   }
 });
 async function init() {
