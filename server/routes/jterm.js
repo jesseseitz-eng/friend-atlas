@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const { body, validationResult } = require('express-validator');
 const db = require('../db');
 const places = require('../places');
-const { directory, saveProfile, contributionError, ProfileError } = require('../jterm-profile');
+const { directory, saveProfile, changeRecommendation, REC_CATEGORIES, contributionError, ProfileError } = require('../jterm-profile');
 
 const router = express.Router();
 
@@ -346,7 +346,7 @@ router.post('/join',
 
 router.post('/recommendation',
   body('friendId').isInt({ min: 1 }).withMessage('Invalid place'),
-  body('category').optional({ values: 'falsy' }).isIn(['eat', 'drink', 'coffee', 'do', 'stay', 'tip']).withMessage('Invalid category'),
+  body('category').optional({ values: 'falsy' }).custom(value => REC_CATEGORIES.has(value)).withMessage('Invalid category'),
   body('name').isString().trim().isLength({ min: 1, max: 160 }).withMessage('Recommendation is required'),
   body('note').optional({ values: 'falsy' }).isString().trim().isLength({ max: 500 }).withMessage('Recommendation note is too long'),
   validate,
@@ -358,7 +358,7 @@ router.post('/recommendation',
       const denied = contributionError(atlas, sessionId, req.body);
       if (denied) return res.status(denied.status).json({ error: denied.message });
       const friend = await db.getFriendById(req.body.friendId);
-      if (!friend || friend.atlas_id !== atlas.id || friend.session_id !== sessionId) {
+      if (!friend || friend.atlas_id !== atlas.id || friend.session_id !== sessionId || friend.added_by_owner) {
         return res.status(403).json({ error: 'You can only add recommendations to your own entry' });
       }
       const recommendation = await db.addRec(friend.id, {
@@ -374,6 +374,28 @@ router.post('/recommendation',
     }
   }
 );
+
+function recommendationHandler(remove) {
+  return async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const session = req.cookies?.anon_session;
+      if (typeof session !== 'string' || !session || session.length > 64) {
+        return res.status(401).json({ error: 'This browser cannot edit that entry.' });
+      }
+      const atlas = await ensureJtermAtlas();
+      await changeRecommendation(atlas.id, session, req.params.id, req.body, remove);
+      res.json({ success: true });
+    } catch (error) {
+      if (error instanceof ProfileError) return res.status(error.status).json({ error: error.message });
+      console.error('J-Term recommendation change error:', error.message);
+      res.status(500).json({ error: 'Could not change your recommendation. Please try again.' });
+    }
+  };
+}
+
+router.patch('/recommendation/:id', recommendationHandler(false));
+router.delete('/recommendation/:id', recommendationHandler(true));
 
 router.post('/claim-owner',
   body('key').isString().isLength({ min: 32, max: 256 }).withMessage('Invalid administrator key'),
