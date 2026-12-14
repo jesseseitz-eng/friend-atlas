@@ -302,3 +302,39 @@ footer i {width:16px; height:16px}
   .search input {letter-spacing:-.03em}
 }
 
+
+/* Invitations, short signup and personal guides */
+.invite {margin-top:8px;padding:21px;border:1px solid #d8e6dc;border-radius:20px;background:linear-gradient(120deg,#e7f3ec,#f4f5e8);overflow-wrap:anywhere}
+.invite h1 {font-size:clamp(32px,3vw,42px);margin:6px 0}
+.invite p {margin:0 0 14px;line-height:1.45;color:#415f59}
+.invite .link {min-height:40px;margin:0 0 0 8px}
+.invite .link:only-of-type {margin:0}
+.invite.welcome {margin:12px 0;padding:16px 18px}
+.welcome h2 {font:600 21px/1.18 var(--serif);letter-spacing:-.025em;margin:7px 0 14px}
+.welcome .round {float:right;width:34px;height:34px;background:#ffffff91}
+#modal .topic[aria-pressed=true] {color:#fff;background:var(--green);border-color:var(--green)}
+#modal .tripChoice {display:flex;align-items:center;gap:5px 10px;flex-wrap:wrap}
+#modal .tripChoice small {color:var(--muted)}
+#modal .tripChoice .topic {min-height:40px;font-size:14px}
+#modal #profile {gap:13px}
+#modal #profile .hint {font-size:13px}
+#modal #profile fieldset {gap:5px;padding:8px 12px}
+#modal #profile .pinNote summary {padding:6px 0 8px;font-weight:550}
+#modal #profile .pinNote[open] textarea {margin-bottom:6px}
+#modal .myTips, #modal #moreCities {margin:0;justify-self:start;min-height:36px}
+#modal #moreCities[hidden] {display:none}
+#modal #profile #moreCities {margin-block:-5px}
+#modal #profile .primary+#extras {border-bottom:0}
+#modal #profile .primary+#extras summary {padding-bottom:4px}
+#modal .prompts {margin-top:-5px}
+#modal .recGroups {margin:6px 0;border-top:1px solid var(--line)}
+#modal .recGroups details {border-bottom:1px solid var(--line);min-width:0}
+#modal .recGroups details[open] {padding-bottom:15px}
+#modal .recGroups summary {font-size:16px}
+#modal .recGroups summary span {display:inline-block;margin:0 0 0 4px;padding:1px 8px;background:var(--wash);color:var(--green);border-radius:12px;font-weight:650}
+#modal .recGroups summary small {display:block;margin:3px 0 0 19px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;font-weight:400;color:var(--muted)}
+#modal .recGroups details[open] summary small {display:none}
+#modal .recGroups .rec:first-of-type {margin-top:0}
+#modal .rec {display:flow-root}
+#modal .rec .change {float:right;margin:-3px 0 0 9px;color:var(--green)}
+#modal .rec .change i {height:17px;width:17px}
