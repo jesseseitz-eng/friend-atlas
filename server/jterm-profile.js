@@ -5,6 +5,7 @@ const db = require('./db');
 const { locationKey } = db;
 
 const TYPES = new Set(['current', 'hometown', 'often', 'home_often', 'know', 'lived']);
+const REC_CATEGORIES = new Set(['eat', 'drink', 'coffee', 'do', 'stay', 'tip']);
 const MAX_PLACES = 32;
 const FOR_UPDATE = process.env.USE_IN_MEMORY_DB === 'true' ? '' : ' FOR UPDATE';
 
@@ -81,7 +82,8 @@ async function directory(atlas, session) {
       id: row.id, city: row.city, country: row.country || '',
       lat: Number(row.lat), lng: Number(row.lng), pinType: row.pin_type || 'current',
       meet: row.jterm_meet ?? null, tips: row.jterm_tips ?? null, note: row.note || '',
-      recommendations: (recs.get(row.id) || []).map(({ name, note, category, url }) => ({
+      recommendations: (recs.get(row.id) || []).map(({ id, name, note, category, url }) => ({
+        ...(profile.mine ? { id } : {}),
         name, note: note || '', category, url: /^https?:\/\//i.test(url || '') ? url : null,
       })),
     });
@@ -167,14 +169,59 @@ function validate(body) {
   return { name, trip, courses, groups, pins, ids, removedIds };
 }
 
-async function saveProfile(atlasId, session, body) {
-  const { name, trip, courses, groups, pins, ids, removedIds } = validate(body);
+async function withAtlasWrite(atlasId, write) {
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
     // Serialize short saves against invitation changes and other profile saves.
     const atlas = (await client.query('SELECT * FROM atlases WHERE id = $1' + FOR_UPDATE, [atlasId])).rows[0];
     if (!atlas) throw new ProfileError(404, 'The class map no longer exists.');
+    await write(client, atlas);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function changeRecommendation(atlasId, session, recId, body, remove) {
+  const { friendId, category, name, note } = body || {};
+  check(/^[1-9]\d*$/.test(recId) && validId(Number(recId)) && validId(friendId), 'Invalid recommendation or city.');
+  // Only these three columns can change. Never replace other tips, URLs or ordering.
+  const edits = {};
+  if (!remove) {
+    if (category !== undefined) {
+      check(REC_CATEGORIES.has(category), 'Invalid category.');
+      edits.category = category;
+    }
+    if (name !== undefined) edits.name = text(name, 160, 'recommendation', true);
+    if (note !== undefined) edits.note = text(note, 500, 'note') || null;
+    check(Object.keys(edits).length, 'Provide a recommendation to edit.');
+  }
+  await withAtlasWrite(atlasId, async (client, atlas) => {
+    // Withdrawing a tip is always permitted for the contributor who owns the pin.
+    const denied = !remove && contributionError(atlas, session, body);
+    if (denied) throw denied;
+    const owned = await client.query(
+      'SELECT id FROM friends WHERE id = $1 AND atlas_id = $2 AND session_id = $3 AND added_by_owner = false' + FOR_UPDATE,
+      [friendId, atlasId, session]
+    );
+    if (!owned.rows.length) throw new ProfileError(403, 'This browser cannot edit that entry.');
+    const fields = Object.keys(edits).map((key, i) => key + ' = $' + (i + 3));
+    const action = remove ? 'DELETE FROM recommendations' : 'UPDATE recommendations SET ' + fields.join(', ');
+    const result = await client.query(
+      action + ' WHERE id = $1 AND friend_id = $2 RETURNING id',
+      [Number(recId), friendId, ...Object.values(edits)]
+    );
+    if (!result.rows.length) throw new ProfileError(404, 'Recommendation no longer available. Refresh and try again.');
+  });
+}
+
+async function saveProfile(atlasId, session, body) {
+  const { name, trip, courses, groups, pins, ids, removedIds } = validate(body);
+  await withAtlasWrite(atlasId, async (client, atlas) => {
     // A contributor can still withdraw their own data when the map is paused.
     const denied = pins.length && contributionError(atlas, session, body);
     if (denied) throw denied;
@@ -275,13 +322,7 @@ async function saveProfile(atlasId, session, body) {
         [atlasId, session, id]
       );
     }
-    await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }
 
-module.exports = { directory, saveProfile, contributionError, ProfileError };
+module.exports = { directory, saveProfile, changeRecommendation, REC_CATEGORIES, contributionError, ProfileError };
