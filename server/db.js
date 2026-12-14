@@ -1,4 +1,5 @@
 const useMemoryDb = process.env.USE_IN_MEMORY_DB === 'true';
+const JTERM_CODE = (process.env.JTERM_ATLAS_CODE || 'CBSJ27').toUpperCase();
 let Pool;
 if (useMemoryDb) {
   const { newDb } = require('pg-mem');
@@ -43,6 +44,7 @@ async function initialize() {
           name VARCHAR(100) NOT NULL, city VARCHAR(255) NOT NULL, country VARCHAR(100),
           lat DOUBLE PRECISION NOT NULL, lng DOUBLE PRECISION NOT NULL, note VARCHAR(500),
           color VARCHAR(7), referred_by VARCHAR(100), pin_type VARCHAR(20) DEFAULT 'current',
+          jterm_trip VARCHAR(100), jterm_meet BOOLEAN, jterm_tips BOOLEAN,
           added_by_owner BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT NOW(),
           updated_at TIMESTAMPTZ DEFAULT NOW()
         );
@@ -142,6 +144,11 @@ async function initialize() {
         ALTER TABLE friends ADD COLUMN IF NOT EXISTS added_by_owner BOOLEAN DEFAULT false;
       EXCEPTION WHEN others THEN NULL;
       END $$;
+
+      -- Older pins have no recorded contact preferences. Never infer consent.
+      ALTER TABLE friends ADD COLUMN IF NOT EXISTS jterm_trip VARCHAR(100);
+      ALTER TABLE friends ADD COLUMN IF NOT EXISTS jterm_meet BOOLEAN;
+      ALTER TABLE friends ADD COLUMN IF NOT EXISTS jterm_tips BOOLEAN;
 
       -- Drop the old unique constraint that limited 1 pin per (atlas, user) — now multiple pins per person are allowed
       DO $$ BEGIN
@@ -315,25 +322,44 @@ async function getAtlasStats(atlasId) {
   return result.rows[0];
 }
 
+function locationKey(pin) {
+  return JSON.stringify([pin.city.trim().toLowerCase(), (pin.country || '').trim().toLowerCase()]);
+}
+
 async function addAnonymousFriend(atlasId, sessionId, opts) {
   const { name, city, country, lat, lng, note, color, referredBy, pinType } = opts;
   const type = pinType || 'current';
-  // Keep "live here" and "from here" as one editable place per person.
-  // Let "lived here" and "know well" be additive so friends can add many cities.
+  // General maps have one current city and hometown. J-Term supports several
+  // of each, and the legacy forms don't identify the pin they intend to edit.
   const shouldUpdateExisting = ['current', 'hometown'].includes(type);
   const existing = shouldUpdateExisting
     ? await pool.query(
-      'SELECT id FROM friends WHERE atlas_id = $1 AND session_id = $2 AND pin_type = $3',
+      `SELECT f.id, f.city, f.country, f.note, f.color, a.code FROM friends f
+       JOIN atlases a ON a.id = f.atlas_id
+       WHERE f.atlas_id = $1 AND f.session_id = $2 AND f.pin_type = $3 AND f.added_by_owner = false`,
       [atlasId, sessionId, type]
     )
     : { rows: [] };
-  if (shouldUpdateExisting && existing.rows[0]) {
+  const sameCityOnly = existing.rows.length > 1 || existing.rows[0]?.code === JTERM_CODE;
+  const matches = sameCityOnly
+    ? existing.rows.filter(row => locationKey(row) === locationKey(opts))
+    : existing.rows;
+  if (matches.length > 1) {
+    throw Object.assign(new Error('More than one entry matches. Edit the place on your profile.'), { statusCode: 409 });
+  }
+  if (matches.length === 1) {
+    const old = matches[0];
     const result = await pool.query(
       `UPDATE friends SET name = $1, city = $2, country = $3, lat = $4, lng = $5,
          note = $6, color = $7, updated_at = NOW()
-       WHERE atlas_id = $8 AND session_id = $9 AND pin_type = $10 RETURNING *`,
-      [name, city, country, lat, lng, note || null, color || null, atlasId, sessionId, type]
+       WHERE atlas_id = $8 AND session_id = $9 AND pin_type = $10
+         AND id = $11 AND added_by_owner = false RETURNING *`,
+      [name, city, country, lat, lng, note || (sameCityOnly ? old.note : null),
+       color || (sameCityOnly ? old.color : null), atlasId, sessionId, type, old.id]
     );
+    if (!result.rows.length) {
+      throw Object.assign(new Error('That entry has changed. Refresh and try again.'), { statusCode: 409 });
+    }
     return result.rows[0];
   }
   const result = await pool.query(
@@ -417,6 +443,7 @@ async function removeFriendBySession(friendId, sessionId) {
 }
 
 module.exports = {
+  JTERM_CODE, locationKey,
   pool, initialize, findOrCreateUser, createAtlas, getAtlasByCode, deleteAtlas,
   getFriendsByAtlas, removeFriend, getAtlasStats, addAnonymousFriend,
   updateAtlasSettings, rotateContributionToken, updateFriendByOwner,
