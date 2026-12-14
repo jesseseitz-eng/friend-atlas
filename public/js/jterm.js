@@ -58,8 +58,8 @@ const detail = g => ({name:g.name, country:g.country, lat:g.lat, lng:g.lng, key:
 
 // Common experiences are optional, and belong to a person across all their cities.
 const typesOfTags = {
-  groups: {title:'Trips & groups', input:'trip', example:'Brazil GIP, Cluster A…', max:20},
-  courses: {title:'Classes', input:'course', example:'Negotiations, Marketing…', max:40}
+  groups: {title:'Trips & groups', input:'trip', example:'e.g. Brazil GIP', max:20},
+  courses: {title:'Classes', input:'course', example:'e.g. Negotiations', max:40}
 };
 const labelsFor = (p,k) => p?.[k] ?? (k==='groups' && p?.trip ? p.trip.split(' · ') : []);
 const tagKey = s => norm(s).replace(/[’']/g,'').replace(/\s+/g,' ');
@@ -92,7 +92,7 @@ let edits;
 function optionalEditor(){
   edits={groups:[...labelsFor(mine,'groups')],courses:[...labelsFor(mine,'courses')]};
   return `<details id="extras"><summary>Classes, trips & groups <span>Optional</span></summary>
-    <p class="hint">Tap the ones you were in or type your own. You can always come back later.</p>
+    <p class="hint">Tap a suggestion or type your own. To add several at once, separate them with semicolons.</p>
     ${Object.entries(typesOfTags).map(([k,c])=>`<section class="tagEdit">
       <label for="${c.input}">${c.title}</label>
       <div class="tagRow"><input id="${c.input}" autocomplete="off" data-topic="${k}" placeholder="${c.example}" enterkeyhint="done">
