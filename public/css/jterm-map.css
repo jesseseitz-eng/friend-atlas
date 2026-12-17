@@ -227,3 +227,17 @@
   #atlas.jm-short .world { font-size:0; gap:0; padding:9px }
   #atlas.jm-short .zoom { display:none }
 }
+
+/* Offset callouts stay connected to the actual city at all zoom levels. */
+#atlas .jm-pin.jm-offset {
+  transform:translate(calc(-50% + var(--label-x)),calc(-50% + var(--label-y)));
+}
+#atlas .jm-offset::before { display:none }
+#atlas .jm-offset::after {
+  top:calc(50% - var(--label-y));
+  left:calc(50% - var(--label-x));
+}
+@media (max-width:800px) {
+  #atlas .jm-offset .jm-faces { display:none }
+  #atlas .jm-offset { padding-left:10px }
+}
