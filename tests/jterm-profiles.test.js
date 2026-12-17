@@ -529,3 +529,17 @@ test('withdrawing a city on a paused map keeps the saved labels on any remaining
   const saved = await mine(browser);
   assert.deepEqual(saved, { ...original, places: [remaining] });
 });
+
+test('the CBS map and legacy links serve the same unindexed directory and preserve ownership', async () => {
+  const browser = request.agent(app);
+  await browser.put(profile).send(person([mumbai], { groups: ['Brazil GIP'], courses: ['Negotiations'] })).expect(200);
+  const before = await mine(browser);
+  for (const url of ['/cbs', '/cbs/', '/jterm?trip=Chile%20Trek', '/cbsj27/']) {
+    const { text } = await browser.get(url).expect(200).expect('X-Robots-Tag', /noindex/);
+    assert.match(text, /<title>Friend Atlas \| CBS<\/title>/);
+    assert.match(text, /property="og:url" content="[^"]+\/cbs"/);
+    assert.match(text, /data-scope="all" aria-pressed="true"/);
+    assert.match(text, /data-scope="jterm" aria-pressed="false"/);
+    assert.deepEqual(await mine(browser), before);
+  }
+});

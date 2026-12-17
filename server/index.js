@@ -48,7 +48,7 @@ app.use(helmet({
 // Participant names and locations should never be indexed as directory pages.
 // This is privacy defense in depth, not access control.
 app.use((req, res, next) => {
-  if (/^\/(join\/|jterm\/?$|cbsj27\/?$|startupnation|api\/)/i.test(req.path)) {
+  if (/^\/(join\/|cbs\/?$|jterm\/?$|cbsj27\/?$|startupnation|api\/)/i.test(req.path)) {
     res.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
   }
   next();
@@ -140,7 +140,8 @@ app.get('/api/public-config', (req, res) => {
   });
 });
 
-app.get(['/jterm', '/jterm/', '/cbsj27', '/cbsj27/'], async (req, res) => {
+// All class and trip invitations use the original atlas and browser session.
+app.get(['/cbs', '/cbs/', '/jterm', '/jterm/', '/cbsj27', '/cbsj27/'], async (req, res) => {
   let html = page('jterm.html');
   try {
     // Once a few people have joined, the link preview shows the live count.
@@ -148,14 +149,14 @@ app.get(['/jterm', '/jterm/', '/cbsj27', '/cbsj27/'], async (req, res) => {
     if (atlas) {
       const { people, cities } = summarize(await db.getFriendsByAtlas(atlas.id));
       if (people >= 3) {
-        const description = `${people} J-Termers in ${cities} ${cities === 1 ? 'city' : 'cities'} so far. See who is where, grab their recs, and add yourself.`;
+        const description = `${people} CBS classmates across ${cities} ${cities === 1 ? 'city' : 'cities'}. See who to text for a drink or a local tip.`;
         html = html
           .replace(/<meta name="description" content="[^"]*">/, `<meta name="description" content="${escapeAttr(description)}">`)
           .replace(/<meta property="og:description" content="[^"]*">/, `<meta property="og:description" content="${escapeAttr(description)}">`);
       }
     }
   } catch (error) {
-    console.error('J-Term preview error:', error);
+    console.error('CBS map preview error:', error);
   }
   res.set('Cache-Control', 'no-cache').type('html').send(html);
 });
