@@ -23,7 +23,7 @@ function isOwner(atlas, session) {
 // Apply the same link rotation and pause rules to both J-Term entry points.
 function contributionError(atlas, session, body) {
   if (atlas.contributions_locked) {
-    return new ProfileError(423, 'The J-Term atlas is currently closed to contributions.');
+    return new ProfileError(423, 'The CBS map is currently closed to contributions.');
   }
   if (!atlas.contribution_token_hash || isOwner(atlas, session)) return null;
   const token = body.contributionToken || body.inviteToken;
@@ -98,7 +98,7 @@ async function directory(atlas, session) {
     contributionsLocked: !!atlas.contributions_locked,
     contributionTokenRequired: !!atlas.contribution_token_hash,
     isOwner: isOwner(atlas, session),
-    connectionGuidance: atlas.connection_guidance || process.env.JTERM_CONNECTION_GUIDANCE || 'Find them in the J-Term group.',
+    connectionGuidance: atlas.connection_guidance || process.env.JTERM_CONNECTION_GUIDANCE || 'Find them in a shared CBS group.',
     ownerContact: atlas.owner_contact || process.env.OWNER_CONTACT || null,
   };
 }
