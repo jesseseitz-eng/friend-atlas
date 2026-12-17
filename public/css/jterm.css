@@ -1,4 +1,4 @@
-/* Friend Atlas / J-Term */
+/* Friend Atlas / CBS */
 :root {
   --paper:#fffdf8; --ink:#132f2c; --muted:#596d69; --green:#0d574e;
   --line:#e1e6de; --wash:#e9f3ee; --sun:#e7633d;
@@ -45,6 +45,12 @@ main {display:flex; flex:auto; min-height:0}
 #sidebar {width:clamp(414px,34vw,510px); flex:none; display:flex; flex-direction:column; position:relative; z-index:2; box-shadow:2px 0 14px #29403810}
 #atlas {position:relative; flex:auto; min-width:0}
 .searchbox {padding:23px var(--gap) 18px; position:relative; z-index:4; flex:none}
+.scope {display:flex;gap:4px;padding:3px;background:#edf3ef;border-radius:13px;margin-top:10px}
+.scope[hidden] {display:none}
+.scope button {flex:1;min-height:36px;color:#48645e;font-size:14px;border-radius:10px}
+.scope button:hover {color:var(--green);background:#fff9}
+.scope button[aria-pressed=true] {background:var(--green);color:white}
+.scope button:focus-visible {outline:2px solid var(--green);outline-offset:2px}
 .search {height:52px; display:flex; align-items:center; padding:0 13px 0 17px; gap:12px; color:var(--green); background:white; border:1px solid #cdd9d0; border-radius:15px; box-shadow:0 2px 5px #213c3606}
 .search:focus-within {border-color:#41877a; box-shadow:0 0 0 3px #0d574e15}
 .search input {padding:0; outline:none; border:none; flex:auto; min-width:0; width:100%; color:var(--ink); font-size:16px; letter-spacing:-.02em}
