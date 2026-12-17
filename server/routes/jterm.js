@@ -9,8 +9,8 @@ const router = express.Router();
 
 const { JTERM_CODE } = db;
 const OWNER_ID = 'jterm_owner';
-const OWNER_NAME = 'CBS J-Term 2027';
-const MAP_NAME = 'CBS J-Term 2027 Atlas';
+const OWNER_NAME = 'CBS';
+const MAP_NAME = 'Friend Atlas · CBS';
 const PIN_TYPES = new Set(['current', 'hometown', 'know']);
 const PIN_COLORS = { current: '#2563eb', hometown: '#e85d4f', know: '#177a5c' };
 const SESSION_COOKIE = {
@@ -96,7 +96,7 @@ async function ensureJtermAtlas() {
   try {
     return await db.createAtlas(JTERM_CODE, OWNER_ID, OWNER_NAME, MAP_NAME, {
       ownerContact: process.env.OWNER_CONTACT || null,
-      connectionGuidance: process.env.JTERM_CONNECTION_GUIDANCE || 'Find them in the J-Term group.',
+      connectionGuidance: process.env.JTERM_CONNECTION_GUIDANCE || 'Find them in a shared CBS group.',
     });
   } catch (error) {
     const createdByAnotherRequest = await db.getAtlasByCode(JTERM_CODE);
@@ -339,7 +339,7 @@ router.post('/join',
         return res.status(error.statusCode).json({ error: error.message });
       }
       console.error('J-Term join error:', error.message);
-      res.status(500).json({ error: 'Failed to join the J-Term Atlas' });
+      res.status(500).json({ error: 'Failed to join the CBS map' });
     }
   }
 );
@@ -403,7 +403,7 @@ router.post('/claim-owner',
   async (req, res) => {
     try {
       if (!process.env.JTERM_ADMIN_KEY) {
-        return res.status(503).json({ error: 'J-Term owner recovery is not configured' });
+        return res.status(503).json({ error: 'CBS map owner recovery is not configured' });
       }
       if (!adminKeyMatches(req.body.key)) return res.status(403).json({ error: 'Invalid administrator key' });
       const atlas = await ensureJtermAtlas();
@@ -413,7 +413,7 @@ router.post('/claim-owner',
       await db.findOrCreateUser({
         id: ownerId,
         email: `${ownerId}@anon.local`,
-        name: 'J-Term organizer',
+        name: 'CBS organizer',
         profilePicture: null,
       });
       await db.pool.query(
@@ -425,7 +425,7 @@ router.post('/claim-owner',
       res.json({ success: true, manageUrl: `/join/${atlas.code}` });
     } catch (error) {
       console.error('J-Term owner claim error:', error);
-      res.status(500).json({ error: 'Failed to claim J-Term owner controls' });
+      res.status(500).json({ error: 'Failed to claim CBS map owner controls' });
     }
   }
 );
@@ -435,7 +435,7 @@ router.get('/config', async (req, res) => {
     const atlas = await ensureJtermAtlas();
     res.json({
       ownerContact: atlas.owner_contact || process.env.OWNER_CONTACT || null,
-      connectionGuidance: atlas.connection_guidance || process.env.JTERM_CONNECTION_GUIDANCE || 'Find them in the J-Term group.',
+      connectionGuidance: atlas.connection_guidance || process.env.JTERM_CONNECTION_GUIDANCE || 'Find them in a shared CBS group.',
       contributionsLocked: !!atlas.contributions_locked,
     });
   } catch (error) {
