@@ -6,12 +6,13 @@
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
   <meta name="theme-color" content="#fffdf8">
-  <title>Friend Atlas | CBS J-Term ’27</title>
-  <meta name="description" content="Find J-Term classmates where you’re going. Add your hometown and the cities you’re in often.">
+  <title>Friend Atlas | CBS</title>
+  <meta name="description" content="See who from Columbia Business School knows your next stop. Add your name and a city where friends can reach out.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Friend Atlas · CBS J-Term ’27">
-  <meta property="og:description" content="Find J-Term classmates where you’re going. Add your hometown and the cities you’re in often.">
-  <meta property="og:url" content="__ORIGIN__/jterm">
+  <meta property="og:title" content="Friend Atlas · CBS">
+  <meta property="og:description" content="See who from Columbia Business School knows your next stop. Add your name and a city where friends can reach out.">
+  <meta property="og:url" content="__ORIGIN__/cbs">
+  <link rel="canonical" href="__ORIGIN__/cbs">
   <meta property="og:image" content="__ORIGIN__/jterm-mumbai.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
@@ -35,14 +36,14 @@
     </svg>
     <span>Friend Atlas</span>
   </button>
-  <span class="cohort">CBS J-Term ’27</span>
+  <span class="cohort">CBS</span>
   <nav aria-label="Main">
     <button data-action="tab" data-tab="explore" aria-pressed="true"><i data-icon="map"></i>Explore</button>
     <button data-action="tab" data-tab="people" aria-pressed="false"><i data-icon="people"></i>Classmates</button>
     <button data-action="tab" data-tab="saved" aria-pressed="false"><i data-icon="bookmark"></i>Saved</button>
   </nav>
   <div class="actions">
-    <button class="share" data-action="share" aria-label="Share the class map"><i data-icon="share"></i><span>Share</span></button>
+    <button class="share" data-action="share" aria-label="Share the CBS map"><i data-icon="share"></i><span>Share</span></button>
     <button class="primary" id="myPlaces" data-action="edit" disabled><i data-icon="plus"></i>Add yourself</button>
   </div>
 </header>
@@ -50,14 +51,18 @@
   <aside id="sidebar">
     <div class="searchbox">
       <div class="search">
-        <i data-icon="search"></i><input id="query" aria-label="Search for a city, classmate or trip" autocomplete="off" placeholder="Search cities, classmates or trips" maxlength="100" aria-controls="matches">
+        <i data-icon="search"></i><input id="query" aria-label="Search for a city, classmate, class, club or trip" autocomplete="off" placeholder="Search cities, people, classes or trips" maxlength="100" aria-controls="matches">
         <button class="round" data-action="clear" aria-label="Clear search"><i data-icon="x"></i></button><kbd>/</kbd>
+      </div>
+      <div class="scope" role="group" aria-label="Filter classmates" hidden>
+        <button data-action="scope" data-scope="all" aria-pressed="true">All CBS</button>
+        <button data-action="scope" data-scope="jterm" aria-pressed="false">J-Term</button>
       </div>
       <div id="matches" hidden></div>
     </div>
-    <div id="feed" aria-label="Class directory">
-      <div class="intro"><p class="kicker">Columbia Business School · J-Term ’27</p><h1>Where are you headed?</h1><p role="status">Loading the class map…</p></div>
-      <noscript>Turn on JavaScript to see the class map.</noscript>
+    <div id="feed" aria-label="CBS directory">
+      <div class="intro"><p class="kicker">Columbia Business School</p><h1>Where are you headed?</h1><p role="status">Loading the CBS map…</p></div>
+      <noscript>Turn on JavaScript to see the CBS map.</noscript>
     </div>
   </aside>
   <section id="atlas" aria-label="Explore by location">
