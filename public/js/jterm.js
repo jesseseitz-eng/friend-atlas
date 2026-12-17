@@ -233,8 +233,10 @@ async function refresh(focusKey) {
   }
 }
 function cityRow(g, action='city') {
+  const tips = action==='city' ? g.people.reduce((n,p)=>n+(at(p,g)?.recommendations?.length || 0),0) : 0;
+  const guide = tips ? ' · '+tips+(tips===1?' recommendation':' recommendations') : '';
   return `<button type="button" class="row" data-action="${action}" data-key="${esc(g.key)}">
-    <span class="spot">${icon('pin')}</span><span class="flex"><b>${esc(g.name)}</b><small>${esc(g.country)}</small></span>
+    <span class="spot">${icon('pin')}</span><span class="flex"><b>${esc(g.name)}</b><small>${esc(g.country)}${guide}</small></span>
     <span class="stack">${g.people.slice(0,3).map(avatar).join('')}</span>
     ${g.people.length ? `<b class="num">${g.people.length}</b>` : ''}${icon('next')}</button>`;
 }
@@ -262,7 +264,7 @@ function card(p, g) {
     <div class="details">${pin.note ? `<p>${esc(pin.note)}</p>` : ''}
     <div class="meta">${cardTopics(p)}
       ${status(pin)}</div>
-    ${recs || p.mine ? `<button class="link" data-action="person" data-id="${esc(p.id)}">${recs?recs+' recommendation'+(recs===1?'':'s'):'Add a recommendation'} ${icon('next')}</button>`:''}
+    ${recs || p.mine ? `<button class="link" data-action="person" data-guide="true" data-id="${esc(p.id)}">${recs?recs+' recommendation'+(recs===1?'':'s'):'Add a recommendation'} ${icon('next')}</button>`:''}
     </div></article>`;
 }
 function art() {
@@ -370,7 +372,7 @@ function toggleSave() {
 }
 
 
-function recommendationList(pin, own) {
+function recommendationList(pin, own, expanded = false) {
   const recs=pin.recommendations;
   function row(r) {
     const name = /^https?:\/\//i.test(r.url||'') ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.name)}</a>` : esc(r.name);
@@ -387,10 +389,10 @@ function recommendationList(pin, own) {
     sections.get(label).push(r);
   }
   return `<div class="recGroups">${[...sections].map(([label,list])=>
-    `<details><summary>${esc(label)} <span>${list.length}</span><small>${list.slice(0,3).map(r=>esc(r.name)).join(' · ')}</small></summary>${list.map(row).join('')}</details>`
+    `<details${expanded?' open':''}><summary>${esc(label)} <span>${list.length}</span><small>${list.slice(0,3).map(r=>esc(r.name)).join(' · ')}</small></summary>${list.map(row).join('')}</details>`
   ).join('')}</div>`;
 }
-function showProfile(p,match='') {
+function showProfile(p,match='',guide=false) {
   const places = p.places.slice().sort((a,b)=>Number(cityKey(b)===selected?.key)-Number(cityKey(a)===selected?.key));
   dialog(p.name, `<div class="summary">${avatar(p)}<div><b>Columbia Business School</b><small>${places.length} ${places.length===1?'city':'cities'}</small></div>
     ${p.mine?'<button class="secondary" data-action="edit">Edit profile</button>':''}</div>`+profileTopics(p,match)+
@@ -400,7 +402,7 @@ function showProfile(p,match='') {
       ${pin.note?`<p>${esc(pin.note)}</p>`:''}${status(pin)}
       ${p.mine ? `<button class="link" data-action="recommend" data-pin="${Number(pin.id)}">${icon('plus')}Add a recommendation</button>` :
         (pin.meet || pin.tips ? `<button class="link" data-action="chat" data-id="${esc(p.id)}" data-pin="${Number(pin.id)}">${icon('chat')}Message ${esc(first(p))}</button>` : '')}
-      ${recommendationList(pin,p.mine)}
+      ${recommendationList(pin,p.mine,guide && cityKey(pin)===selected?.key)}
       </div>`).join(''));
 }
 function compose(title, value, help, label='Copy message') {
@@ -646,14 +648,15 @@ document.addEventListener('click',async e=>{
       openView(selected || (city ? detail(city) : null), tab);
       break;
     }
-    case 'home': case 'world': openView(null); break;
+    case 'home': openView(null); break;
+    case 'world': openView(null); window.JMap?.world(); break;
     case 'tab': openView(null,b.dataset.tab); break;
     case 'city': openView(lookup(key) || (selected?.key===key ? selected : null)); break;
     case 'save': toggleSave(); break;
     case 'clear': resetSearch(); query.focus(); break;
     case 'filter': case 'reset': filter = b.dataset.filter || 'all'; render(); break;
     case 'person': {
-      const match=query.value; resetSearch(); showProfile(byId(id),match); break;
+      const match=query.value; resetSearch(); showProfile(byId(id),match,b.dataset.guide==='true'); break;
     }
     case 'trip':
       if(modal.open)modal.close();
