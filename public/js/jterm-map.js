@@ -1,4 +1,4 @@
-/* Friend Atlas | J-Term interactive map. Independent of external tile servers. */
+/* Friend Atlas | CBS interactive map. Independent of external tile servers. */
 (() => {
   'use strict';
   const host = document.getElementById('atlas');
@@ -74,8 +74,25 @@
     schedule();
   }
 
+  // Fit nearby cities on first load. The globe control still shows the whole world.
+  function overview() {
+    if (cities.length < 2 || !width || !height) return world();
+    const xs = cities.map(g => g.lng), ys = cities.map(g => merc(g.lat));
+    const west = Math.min(...xs), east = Math.max(...xs);
+    const north = Math.min(...ys), south = Math.max(...ys);
+    if (east-west > 170) return world();
+    const top = small() ? 46 : 85, foot = small() ? 49 : 64;
+    const fit = Math.min((width - (small()?106:270))/Math.max(1,east-west),
+      (height-top-foot)/Math.max(1,south-north), small()?10:18);
+    if (fit < minScale() && east-west > 90) return world();
+    mode = 'overview';
+    scale = Math.max(minScale(),fit);
+    cx = (west+east)/2;
+    cy = (north+south)/2 + (foot-top)/(2*scale);
+    schedule();
+  }
   function center() {
-    if (!selected || !width) return world();
+    if (!selected || !width) return overview();
     mode = 'focus';
     scale = small() ? Math.max(3.2, width / 105) : Math.max(5, height / 129, width / 145);
     cx = selected.lng;
@@ -93,6 +110,7 @@
     canvas.height = Math.round(height * dpr);
     if (mode === 'focus') center();
     else if (mode === 'world') world();
+    else if (mode === 'overview') overview();
     else schedule();
   }
 
@@ -202,7 +220,8 @@
     button.dataset.action = 'city';
     button.dataset.key = group.key;
     const count = group.people.length;
-    const name = group.name === 'New York City' ? 'New York' : group.name;
+    const shortName = group.country === 'USA' ? group.name.replace(/, [A-Z]{2}$/, '') : group.name;
+    const name = shortName === 'New York City' ? 'New York' : shortName;
     button.title = [group.name, group.country].filter(Boolean).join(', ') +
       ' · ' + count + (count === 1 ? ' classmate' : ' classmates');
     button.setAttribute('aria-label', button.title);
@@ -239,8 +258,14 @@
     const free = rect => rect[0] >= 5 && rect[2] <= width-5 && rect[1] >= 5 &&
       rect[3] <= bottom-5 && blockers.every(b => noOverlap(rect, b));
     const drawn = new Set();
+    // Keep the location dots fixed. Only the labels may move.
+    const anchors = cities.map(g=>[projectX(g.lng),projectY(g.lat)]);
+    const clearOfPins = r => !anchors.some(([x,y])=>x>=r[0]-7 && x<=r[2]+7 && y>=r[1]-7 && y<=r[3]+7);
+    const sideSteps = [0,-1,1,-2,2,-3,3,-.5,.5,-1.5,1.5];
+    const rowHeight = mobile ? 34 : 40;
     ctx.letterSpacing = '0px';
-    for (const g of cities) {
+    const order = cities.length<=12 && !selected ? cities.slice().sort((a,b)=>b.lat-a.lat) : cities;
+    for (const g of order) {
       const x = projectX(g.lng), y = projectY(g.lat);
       if (x < 0 || y < 0 || x > width || y > bottom) continue;
       const active = g === selected;
@@ -251,13 +276,42 @@
       const faceWidth = count ? (mobile ? 32 : 38) + (active && count > 1 ? 17 : 0) : 0;
       const numberWidth = count > 1 ? 17 + String(count).length * 8 : 0;
       const bubble = label + faceWidth + numberWidth + 24;
-      const rect = [x - bubble/2, y - (mobile ? 50 : 59), x + bubble/2, y+9];
-      const tiny = [x-14, y-14, x+14, y+14];
-      const compact = !free(rect);
-      if (compact && !free(tiny)) continue;
-      blockers.push(compact ? tiny : rect);
+      const rect = [x-bubble/2, y-rowHeight-12, x+bubble/2, y-10];
+      const crowded = mobile && !active && cities.length<=12 && anchors.some(([xx,yy])=>
+        (xx!==x || yy!==y) && Math.abs(xx-x)<bubble && Math.abs(yy-y)<65);
+      let compact = crowded || !free(rect) || !clearOfPins(rect);
+      let offset = false;
+      if (compact && cities.length <= 60) {
+        const side = x < width/2 ? -1 : 1;
+        // Offer each side of the actual pin, then nearby rows for tight groups.
+        const span = bubble - (mobile && count ? faceWidth : 0);
+        outer: for (const step of sideSteps) {
+          const py = clamp(y + step*(rowHeight+7), 6+rowHeight/2, bottom-6-rowHeight/2);
+          for (const sign of [side,-side]) {
+            const px = x + sign*(span/2+14);
+            const box = [px-span/2,py-rowHeight/2,px+span/2,py+rowHeight/2];
+            if (!free(box) || !clearOfPins(box)) continue;
+            blockers.push(box);
+            el.style.setProperty('--label-x', (px-x).toFixed(1)+'px');
+            el.style.setProperty('--label-y', (py-y).toFixed(1)+'px');
+            ctx.beginPath();
+            ctx.moveTo(x,y);
+            ctx.lineTo(px-sign*(span/2-14),py);
+            ctx.lineWidth = 1.4;
+            ctx.strokeStyle = '#356d65';
+            ctx.stroke();
+            compact = false;
+            offset = true;
+            break outer;
+          }
+        }
+      }
+      if (!compact && !offset) blockers.push(rect);
+      // At crowded zooms keep every city accessible, even when only a dot fits.
+      blockers.push([x-5,y-5,x+5,y+5]);
       drawn.add(g.key);
-      const classes = 'jm-pin' + (active ? ' jm-selected' : '') + (compact ? ' jm-dot' : '');
+      const classes = 'jm-pin' + (active ? ' jm-selected' : '') +
+        (compact ? ' jm-dot' : offset ? ' jm-offset' : '');
       if (el.className !== classes) el.className = classes;
       el.hidden = false;
       el.style.left = x.toFixed(1) + 'px';
