@@ -32,9 +32,13 @@ small {display:block; font-size:13px; font-weight:450; color:var(--muted); line-
 .link i {width:15px; height:15px}
 .link:hover {text-decoration:underline; text-underline-offset:3px}
 header {display:flex; align-items:center; height:78px; flex:none; padding:0 clamp(21px,2.7vw,54px); border-bottom:1px solid var(--line); background:var(--paper)}
-.brand {font:600 29px/1 var(--serif); letter-spacing:-1.35px; white-space:nowrap; color:#103e37}
-.brand svg {width:43px; height:43px}
-.cohort {margin-left:18px; border-left:1px solid #cdd9d0; padding-left:18px; font-size:14px; font-weight:600; color:var(--muted)}
+.identity {--mark:43px; position:relative; flex:none; padding:4px 0 0 calc(var(--mark) + 8px); white-space:nowrap}
+.brand {display:flex; font:600 29px/1 var(--serif); letter-spacing:-1.35px; color:#103e37}
+.brand svg {position:absolute; left:0; top:50%; transform:translateY(-50%); width:var(--mark); height:var(--mark)}
+#creatorCredit {display:flex; min-height:24px; color:var(--muted); font-size:12.5px; line-height:1.1; font-weight:400}
+#creatorCredit b {font-weight:600; color:var(--green)}
+#creatorCredit:disabled {opacity:1; cursor:default}
+#creatorCredit:enabled:hover b,#creatorCredit:focus-visible b {text-decoration:underline; text-underline-offset:3px}
 nav, .actions {display:flex; align-items:center; gap:clamp(15px,2vw,32px)}
 nav {height:100%; margin:auto; gap:clamp(18px,2.5vw,46px)}
 nav button {height:100%; position:relative; color:var(--muted); font-weight:600}
@@ -147,26 +151,24 @@ article {position:relative; border-bottom:1px solid var(--line); padding:20px 0;
 .empty p {margin:0 0 8px}
 .empty>i {color:var(--green); height:37px; width:37px}
 footer {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; padding:22px 0; font-size:13px; color:var(--muted)}
-footer .byline {flex-basis:100%}
 footer button {min-height:32px}
-.byline button {color:var(--green);text-decoration:underline;text-underline-offset:3px;text-decoration-color:#a8bfb7}
-.byline button:hover {text-decoration-color:currentColor}
 footer i {width:16px; height:16px}
 @media(max-width:1100px) {
-  .cohort {display:none}
   header {padding-inline:20px}
+}
+@media(max-width:925px) {
+  .identity {--mark:35px; padding-left:calc(var(--mark) + 5px)}
+  #creatorCredit {font-size:11.5px}
 }
 @media(min-width:801px) and (max-width:925px) {
   .brand {font-size:24px}
   nav i,.share span {display:none}
-  .brand svg {width:34px}
 }
 @media(max-width:800px) {
   :root {--gap:17px; --bottom:calc(59px + env(safe-area-inset-bottom))}
   body {padding-bottom:var(--bottom)}
   header {height:60px; padding:0 var(--gap); justify-content:space-between; border:0}
-  .brand {font-size:25px; gap:5px; letter-spacing:-1.2px}
-  .brand svg {width:35px; height:35px}
+  .brand {font-size:25px; letter-spacing:-1.2px}
   .actions {gap:9px}
   .actions .primary {font-size:13px; padding:0 13px; min-height:38px; gap:4px}
   .share span,kbd {display:none}
@@ -201,6 +203,8 @@ footer i {width:16px; height:16px}
 }
 @media(max-width:370px) {
   :root {--gap:12px}
+  .identity {--mark:30px}
+  #creatorCredit {font-size:11px}
   .brand {font-size:22px}
   .actions .primary {font-size:12px; padding:0 10px}
   .actions .primary i {display:none}
@@ -212,7 +216,7 @@ footer i {width:16px; height:16px}
 }
 @media(max-width:800px) and (max-height:570px) {
   #atlas {height:26dvh}
-  header {height:48px}
+  header {height:54px}
   body:has(input:focus) #atlas {display:none}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

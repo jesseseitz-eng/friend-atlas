@@ -371,6 +371,10 @@ async function refresh(focusKey) {
   try {
     db = await api('/api/jterm/profiles');
     mine = db.profiles.find(p => p.mine);
+    const credit=$('#creatorCredit');
+    credit.disabled=!byId(creatorId);
+    if (credit.disabled) credit.removeAttribute('aria-label');
+    else credit.setAttribute('aria-label','View Jesse Seitz’s profile');
     indexTags();
     // An invitation may suggest an existing group. Only a deliberate tap adds it.
     inviteTrip = requestedTrip.trim() && requestedTrip.length<=100
@@ -486,13 +490,6 @@ function cityList() {
   return `${groups.length ? `<h2 class="sectionTitle">${groups.length} ${groups.length===1?'city':'cities'} <small>${count(visibleProfiles.length)}</small></h2>` : '<button class="primary" data-action="edit">Add the first city</button>'}
     ${groups.map(g=>cityRow(g)).join('')}`;
 }
-function byline() {
-  if (demo) return '';
-  const author=byId(creatorId)
-    ? '<button type="button" data-action="creator" aria-label="View Jesse Seitz’s profile">Jesse Seitz</button>'
-    : 'Jesse Seitz';
-  return `<div class="byline">Made by ${author} · CBS ’27</div>`;
-}
 function render(focus=false) {
   document.body.dataset.tab = tab;
   updateFilterBar();
@@ -505,7 +502,7 @@ function render(focus=false) {
   else if (tab==='saved') page = `<h1>Saved cities</h1><p>Only you can see these in this browser.</p>` +
     (saved.map(c=>cityRow(lookup(c.key))).join('') || `<div class="empty">${icon('bookmark')}<h2>Planning a trip?</h2><p>Tap the bookmark on a city to keep it here.</p><button class="secondary" data-action="home">Explore the map</button></div>`);
   else page = selected ? destination(selected) : home();
-  feed.innerHTML = page + `<footer>${byline()}<button data-action="about">${icon('info')}${demo?'Private preview · Sample data':'Who can see this map?'}</button>
+  feed.innerHTML = page + `<footer><button data-action="about">${icon('info')}${demo?'Private preview · Sample data':'Who can see this map?'}</button>
     ${db.isOwner ? `<a href="/join/${encodeURIComponent(db.code)}">Manage map</a>`:''}</footer>`;
   feed.scrollTop = 0;
   const points = selected && !groups.some(g=>g.key===selected.key) ? [...groups,selected] : groups;
@@ -585,7 +582,7 @@ function about() {
   dialog('About Friend Atlas', `<p>Search by city, name, class, club or trip. Use Filters to find classmates by tags they’ve shared. Filters don’t change who can see your profile. A coffee cup means they’re up for meeting if you overlap. A compass means they’re happy to share local tips.</p>
     <h3>Who can see this?</h3><p>${demo?'This offline preview uses fictional profiles. Your changes stay in this browser.':'Anyone with the link can see your name, cities, classes, trips, groups, notes and tips. Share only what you’re comfortable posting. Open this browser to edit or remove your entry.'}</p>
     <p>Locations are city-level. We don’t track where you are or collect travel dates.</p>
-    ${demo?'':byline()+'<p>Suggestions? Message Jesse in a shared CBS chat.</p>'}
+    ${demo?'':'<p>Suggestions? Message Jesse Seitz in a shared CBS chat.</p>'}
     ${db?.ownerContact?`<p>Organizer · ${esc(db.ownerContact)}</p>`:''}
     <p class="credits">Map data from Natural Earth. ${demo?'':'<a href="/privacy">Privacy</a>'}</p>`);
 }

@@ -559,6 +559,9 @@ test('the CBS map and legacy links serve the same unindexed directory and preser
     const { text } = await browser.get(url).expect(200).expect('X-Robots-Tag', /noindex/);
     assert.match(text, /<title>Friend Atlas \| CBS<\/title>/);
     assert.match(text, /property="og:title" content="Friend Atlas for CBS · Made by Jesse Seitz ’27"/);
+    const header = text.match(/<header>([\s\S]+?)<\/header>/)[1];
+    assert.match(header, /id="creatorCredit" data-action="creator"/);
+    assert.match(header, /by <b>Jesse Seitz<\/b> · CBS ’27/);
     assert.match(text, /property="og:url" content="[^"]+\/cbs"/);
     assert.match(text, /id="filterMenu" data-action="openFilters"/);
     assert.match(text, /id="activeTags"/);
