@@ -27,17 +27,19 @@
 </head>
 <body>
 <header>
-  <button class="brand" data-action="home" aria-label="Friend Atlas home">
-    <svg aria-hidden="true" width="44" height="44" viewBox="0 0 48 48" fill="none">
-      <g transform="rotate(-21 23 25)" stroke="currentColor" stroke-width="2">
-        <circle cx="23" cy="25" r="18.3"/><ellipse cx="23" cy="25" rx="8.9" ry="18.3"/>
-        <path d="M5 25h36M8 14q15 10 30 0M8 36q15-10 30 0"/>
-      </g>
-      <path fill="#ea623e" stroke="#fffdf8" stroke-width="1.6" d="M36 0Q37 10 47 11Q37 12 36 22Q35 12 25 11Q35 10 36 0Z"/>
-    </svg>
-    <span>Friend Atlas</span>
-  </button>
-  <span class="cohort">CBS</span>
+  <div class="identity">
+    <button class="brand" data-action="home" aria-label="Friend Atlas home">
+      <svg aria-hidden="true" width="44" height="44" viewBox="0 0 48 48" fill="none">
+        <g transform="rotate(-21 23 25)" stroke="currentColor" stroke-width="2">
+          <circle cx="23" cy="25" r="18.3"/><ellipse cx="23" cy="25" rx="8.9" ry="18.3"/>
+          <path d="M5 25h36M8 14q15 10 30 0M8 36q15-10 30 0"/>
+        </g>
+        <path fill="#ea623e" stroke="#fffdf8" stroke-width="1.6" d="M36 0Q37 10 47 11Q37 12 36 22Q35 12 25 11Q35 10 36 0Z"/>
+      </svg>
+      <span>Friend Atlas</span>
+    </button>
+    <button type="button" id="creatorCredit" data-action="creator" disabled><span>by <b>Jesse Seitz</b> · CBS ’27</span></button>
+  </div>
   <nav aria-label="Main">
     <button data-action="tab" data-tab="explore" aria-pressed="true"><i data-icon="map"></i>Explore</button>
     <button data-action="tab" data-tab="people" aria-pressed="false"><i data-icon="people"></i>Classmates</button>
