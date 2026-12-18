@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { body, validationResult } = require('express-validator');
 const db = require('../db');
 const places = require('../places');
+const cbsLimits = require('../cbs-limits');
 const { directory, saveProfile, changeRecommendation, REC_CATEGORIES, contributionError, ProfileError } = require('../jterm-profile');
 
 const router = express.Router();
@@ -241,10 +242,15 @@ router.put('/profile', async (req, res) => {
     const existing = req.cookies?.anon_session;
     const session = typeof existing === 'string' && existing.length > 0 && existing.length <= 64
       ? existing : crypto.randomBytes(32).toString('hex');
-    await saveProfile(atlas.id, session, req.body);
+    await saveProfile(atlas.id, session, req.body, () => {
+      if (!cbsLimits.reserve({ atlasId: atlas.id, ip: req.ip, joining: true })) {
+        throw new ProfileError(429, 'Too many new profiles.');
+      }
+    });
     res.cookie('anon_session', session, SESSION_COOKIE);
     res.json({ success: true });
   } catch (error) {
+    if (error instanceof ProfileError && error.status === 429) return cbsLimits.slowDown(res);
     if (error instanceof ProfileError) return res.status(error.status).json({ error: error.message });
     console.error('J-Term profile save error:', error.message);
     res.status(500).json({ error: 'Could not save your profile. Please try again.' });
@@ -280,6 +286,24 @@ router.post('/join',
       const shareScope = 'everyone';
       const savedPlaces = [];
 
+      // Count the recommendations from this legacy form before saving any city.
+      const seen = new Set([normalizeLocation(primaryLocation)]);
+      const addCurrent = current && !seen.has(normalizeLocation(current));
+      if (addCurrent) seen.add(normalizeLocation(current));
+      const extra = [];
+      let tips = linesFromNote(notes).length;
+      for (const place of knownPlaces) {
+        const normalized = normalizeLocation(place);
+        if (!normalized || seen.has(normalized)) continue;
+        seen.add(normalized);
+        const placeNote = noteForPlace(otherNotes, place);
+        extra.push({ place, placeNote });
+        tips += linesFromNote(placeNote).length;
+      }
+      if (!cbsLimits.reserve({ atlasId: atlas.id, ip: req.ip, session: sessionId, joining: true, tips })) {
+        return cbsLimits.slowDown(res);
+      }
+
       savedPlaces.push(await savePlace({
         atlasId: atlas.id,
         sessionId,
@@ -292,9 +316,7 @@ router.post('/join',
         publishRecommendations: !!notes,
       }));
 
-      const seen = new Set([normalizeLocation(primaryLocation)]);
-      if (current && !seen.has(normalizeLocation(current))) {
-        seen.add(normalizeLocation(current));
+      if (addCurrent) {
         savedPlaces.push(await savePlace({
           atlasId: atlas.id,
           sessionId,
@@ -307,11 +329,7 @@ router.post('/join',
         }));
       }
 
-      for (const place of knownPlaces) {
-        const normalized = normalizeLocation(place);
-        if (!normalized || seen.has(normalized)) continue;
-        seen.add(normalized);
-        const placeNote = noteForPlace(otherNotes, place);
+      for (const { place, placeNote } of extra) {
         savedPlaces.push(await savePlace({
           atlasId: atlas.id,
           sessionId,
@@ -360,6 +378,9 @@ router.post('/recommendation',
       const friend = await db.getFriendById(req.body.friendId);
       if (!friend || friend.atlas_id !== atlas.id || friend.session_id !== sessionId || friend.added_by_owner) {
         return res.status(403).json({ error: 'You can only add recommendations to your own entry' });
+      }
+      if (!cbsLimits.reserve({ atlasId: atlas.id, ip: req.ip, session: sessionId, tips: 1 })) {
+        return cbsLimits.slowDown(res);
       }
       const recommendation = await db.addRec(friend.id, {
         category: req.body.category || 'tip',
