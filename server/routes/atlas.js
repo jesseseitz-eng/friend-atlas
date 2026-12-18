@@ -4,6 +4,7 @@ const rateLimit = require('express-rate-limit');
 const { body, param, validationResult } = require('express-validator');
 const router = express.Router();
 const db = require('../db');
+const cbsLimits = require('../cbs-limits');
 // No auth required — all operations use anonymous sessions
 
 const SESSION_COOKIE = {
@@ -248,6 +249,11 @@ router.post('/code/:code/join-anon',
         sessionId = crypto.randomBytes(32).toString('hex');
       }
 
+      const recommendations = sanitizeRecommendations(req.body.recommendations);
+      if (atlas.code === db.JTERM_CODE && !cbsLimits.reserve({
+        atlasId: atlas.id, ip: req.ip, session: sessionId, joining: true, tips: recommendations.length,
+      })) return cbsLimits.slowDown(res);
+
       const friend = await db.addAnonymousFriend(atlas.id, sessionId, {
         name,
         city,
@@ -259,7 +265,6 @@ router.post('/code/:code/join-anon',
         referredBy: referredBy || null,
         pinType: pinType || 'current',
       });
-      const recommendations = sanitizeRecommendations(req.body.recommendations);
       const savedRecommendations = atlas.code === db.JTERM_CODE && recommendations.length === 0
         ? await db.getRecsForFriend(friend.id)
         : await db.replaceRecsForFriend(friend.id, recommendations);
@@ -364,6 +369,9 @@ router.post('/code/:code/friend/:friendId/recommendation',
       if (!ownsEntry && !isAtlasOwner(req, atlas)) {
         return res.status(403).json({ error: 'You can only add recommendations to your own entry' });
       }
+      if (atlas.code === db.JTERM_CODE && !cbsLimits.reserve({
+        atlasId: atlas.id, ip: req.ip, session: req.cookies.anon_session, tips: 1,
+      })) return cbsLimits.slowDown(res);
       const recommendation = await db.addRec(friend.id, {
         category: req.body.category || 'tip',
         name: req.body.name,
