@@ -7,9 +7,10 @@
   <meta name="robots" content="noindex,nofollow,noarchive">
   <meta name="theme-color" content="#fffdf8">
   <title>Friend Atlas | CBS</title>
+  <meta name="author" content="Jesse Seitz">
   <meta name="description" content="See who from Columbia Business School knows your next stop. Add your name and a city where friends can reach out.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Friend Atlas · CBS">
+  <meta property="og:title" content="Friend Atlas for CBS · Made by Jesse Seitz ’27">
   <meta property="og:description" content="See who from Columbia Business School knows your next stop. Add your name and a city where friends can reach out.">
   <meta property="og:url" content="__ORIGIN__/cbs">
   <link rel="canonical" href="__ORIGIN__/cbs">
@@ -50,14 +51,14 @@
 <main>
   <aside id="sidebar">
     <div class="searchbox">
-      <div class="search">
-        <i data-icon="search"></i><input id="query" aria-label="Search for a city, classmate, class, club or trip" autocomplete="off" placeholder="Search cities, people, classes or trips" maxlength="100" aria-controls="matches">
-        <button class="round" data-action="clear" aria-label="Clear search"><i data-icon="x"></i></button><kbd>/</kbd>
+      <div class="searchTools">
+        <div class="search">
+          <i data-icon="search"></i><input id="query" aria-label="Search for a city, classmate, class, club or trip" autocomplete="off" placeholder="Search cities or people" maxlength="100" aria-controls="matches">
+          <button class="round" data-action="clear" aria-label="Clear search"><i data-icon="x"></i></button><kbd>/</kbd>
+        </div>
+        <button type="button" id="filterMenu" data-action="openFilters" disabled aria-haspopup="dialog" aria-controls="modal"><i data-icon="sliders"></i>Filters<span id="filterCount"></span></button>
       </div>
-      <div class="scope" role="group" aria-label="Filter classmates" hidden>
-        <button data-action="scope" data-scope="all" aria-pressed="true">All CBS</button>
-        <button data-action="scope" data-scope="jterm" aria-pressed="false">J-Term</button>
-      </div>
+      <div id="activeTags" aria-label="Active filters"></div>
       <div id="matches" hidden></div>
     </div>
     <div id="feed" aria-label="CBS directory">
