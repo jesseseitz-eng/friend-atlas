@@ -219,7 +219,7 @@ async function changeRecommendation(atlasId, session, recId, body, remove) {
   });
 }
 
-async function saveProfile(atlasId, session, body) {
+async function saveProfile(atlasId, session, body, beforeCreate) {
   const { name, trip, courses, groups, pins, ids, removedIds } = validate(body);
   await withAtlasWrite(atlasId, async (client, atlas) => {
     // A contributor can still withdraw their own data when the map is paused.
@@ -255,6 +255,9 @@ async function saveProfile(atlasId, session, body) {
     }
     check(!additions || rows.length + additions - removedIds.length <= MAX_PLACES,
       `Keep your list to ${MAX_PLACES} cities or fewer.`);
+    // Count a new contributor only after checking the saved rows. Existing
+    // contributors can edit, replace cities and withdraw even during a burst.
+    if (!rows.length && additions) beforeCreate?.();
 
     // Use the whole owned profile, including pins about to be removed, so a
     // city replacement or a partial save from an older client keeps its lists.
