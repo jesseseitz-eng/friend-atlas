@@ -2,6 +2,7 @@
 'use strict';
 const $=s=>document.querySelector(s);
 const ICONS={
+ sliders:'M3 7h3m5 0h10M3 17h10m5 0h3M6 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0M13 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0',
  moon:'M21 13.3A9.3 9.3 0 1 1 10.7 3 7.5 7.5 0 0 0 21 13.3Z',
  share:'M12 15V2m-5 5 5-5 5 5M5 10H3v11h18V10h-2',back:'M20 12H4l7-7m-7 7 7 7',next:'M9 6l6 6-6 6',
  map:'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15M15 6v15',
@@ -27,6 +28,8 @@ const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().tr
 const aliases={'nyc':'new york city','new york':'new york city','bombay':'mumbai','bangalore':'bengaluru','sf':'san francisco','la':'los angeles','cdmx':'mexico city','bogota':'bogota','rio':'rio de janeiro','hk':'hong kong','new delhi':'delhi'};
 
 const demo = !!window.JTERM_DEMO;
+// Public directory ID only. A namesake should never inherit the byline link.
+const creatorId = 'fccd31c2d4ba1d33ddf902c6ec936d63';
 const feed = $('#feed'), query = $('#query'), modal = $('#modal');
 const savedKey = demo ? 'fa-demo-bookmarks-v2' : 'fa-jterm-bookmarks';
 const types = {
@@ -46,7 +49,7 @@ if (!demo && (location.pathname !== '/cbs' || header.has('admin') || contributio
   history.replaceState(null, '', '/cbs' + location.search + hash);
 }
 let db, mine, groups, selected, draft, saved = [], timer, busy = false;
-let scope = 'all', visibleProfiles = [];
+let visibleProfiles = [];
 let tab = 'explore', filter = 'all', suggestions = [], editSuggestions = [];
 try {
   const list = JSON.parse(localStorage.getItem(savedKey) || '[]');
@@ -71,11 +74,116 @@ const typesOfTags = {
 };
 const labelsFor = (p,k) => p?.[k] ?? (k==='groups' && p?.trip ? p.trip.split(' · ') : []);
 const isJTerm = s => /^j[\s‐‑–-]*term$/.test(norm(s));
-const tagKey = s => isJTerm(s) ? 'j-term' : norm(s).replace(/[’']/g,'').replace(/\s+/g,' ');
+function tagKey(s) {
+  if (isJTerm(s)) return 'j-term';
+  const key=norm(s).replace(/[’']/g,'').replace(/\s+/g,' ');
+  return /^(?:19|20)\d\d$/.test(key) ? 'class of '+key : key;
+}
 const tagMatch = (label,q) => tagKey(label).includes(tagKey(q));
 const overlap = (p,k) => !mine || p.mine ? [] : labelsFor(p,k).filter(t=>labelsFor(mine,k).some(m=>tagKey(m)===tagKey(t)));
 const common = p => [...overlap(p,'courses'),...overlap(p,'groups')];
 const fullTags = p => [...labelsFor(p,'groups'),...labelsFor(p,'courses')];
+// Tags stay in the existing groups and courses arrays. Only choices shared
+// by a classmate appear in Filters, and opening an invite never selects one.
+const programTags = ['August Entry','J-Term','EMBA'];
+const sections = {trips:'Trips & groups',clubs:'Clubs',cluster:'Cluster',year:'Graduation year',program:'Program',courses:'Classes'};
+function sectionFor(t) {
+  const key = tagKey(t);
+  if (programTags.some(s=>tagKey(s)===key)) return 'program';
+  if (/^(?:class of )?(?:19|20)\d\d$/.test(key)) return 'year';
+  if (/^cluster [a-z]$/.test(key)) return 'cluster';
+  if (/\b(clubs?|association|society|council)\b/.test(key)) return 'clubs';
+  return 'trips';
+}
+const schoolTag = t => ['year','program','cluster'].includes(sectionFor(t));
+function filterLabel(kind,t) {
+  if (kind==='year') return 'Class of '+t.trim().slice(-4);
+  if (kind==='program') return programTags.find(p=>tagKey(p)===tagKey(t)) || t;
+  return t;
+}
+const tagIndex = new Map(), byPerson = new Map();
+let activeTags = new Set(), pendingTags = new Set();
+function indexTags() {
+  tagIndex.clear();
+  byPerson.clear();
+  for (const p of db.profiles) {
+    const keys = new Set();
+    for (const k of ['groups','courses']) {
+      for (const t of labelsFor(p,k)) {
+        const kind = k==='groups' ? sectionFor(t) : k;
+        const label=filterLabel(kind,t), id=kind+'|'+tagKey(label);
+        if (!tagIndex.has(id)) tagIndex.set(id,{kind,label});
+        keys.add(id);
+      }
+    }
+    byPerson.set(p,keys);
+  }
+  if (mine && byPerson.get(mine).size) tagIndex.set('common',{kind:'common',label:'In common with me'});
+  activeTags = new Set([...activeTags].filter(id=>tagIndex.has(id)));
+}
+function matchesTags(chosen) {
+  if (!chosen.size) return db.profiles;
+  const required = new Map();
+  for (const id of chosen) {
+    if (id==='common') continue;
+    const section=tagIndex.get(id).kind;
+    if (!required.has(section)) required.set(section,[]);
+    required.get(section).push(id);
+  }
+  // Any tag within a section, all sections together.
+  return db.profiles.filter(p=>{
+    const keys=byPerson.get(p);
+    if (chosen.has('common') && (p.mine || ![...keys].some(id=>byPerson.get(mine)?.has(id)))) return false;
+    for (const options of required.values()) if (!options.some(id=>keys.has(id))) return false;
+    return true;
+  });
+}
+function updateFilterBar() {
+  $('#filterMenu').disabled = false;
+  $('#filterMenu').classList.toggle('on',activeTags.size>0);
+  $('#filterCount').textContent = activeTags.size || '';
+  $('#activeTags').innerHTML = [...activeTags].map(id=>{
+    const label=esc(tagIndex.get(id).label);
+    return `<button class="topic" data-action="unfilter" data-key="${esc(id)}" aria-label="Remove filter ${label}"><span>${label}</span>${icon('x')}</button>`;
+  }).join('') + (activeTags.size>1 ? '<button class="resetTags" data-action="clearTags">Clear all</button>' : '');
+}
+function filterChoices() {
+  const q=$('#findTag').value.trim();
+  const results=[];
+  for (const [kind,title] of Object.entries(sections)) {
+    const items=[...tagIndex].filter(([,t])=>t.kind===kind && (!q || tagMatch(t.label,q) || tagMatch(title,q)))
+      .sort((a,b)=>a[1].label.localeCompare(b[1].label));
+    if (!items.length) continue;
+    results.push(`<section class="facet"><h3>${title}</h3><div class="topics">${items.map(([id,t])=>
+      `<button type="button" class="topic" data-action="pickFilter" data-key="${esc(id)}" aria-pressed="${pendingTags.has(id)}">${esc(t.label)}</button>`).join('')}</div></section>`);
+  }
+  $('#filterChoices').innerHTML=results.join('') || `<p class="hint">${q?'No matching tags. Try another name.':'Filters appear as classmates add tags to their profiles.'}</p>`;
+}
+function filterTotal() {
+  const people=matchesTags(pendingTags);
+  const n=selected ? people.filter(p=>at(p,selected)).length : people.length;
+  $('#applyTags').textContent='Show '+count(n);
+  $('#resetDraft').disabled=!pendingTags.size;
+}
+function openFilters() {
+  pendingTags = new Set(activeTags);
+  resetSearch();
+  dialog('Filters',`<div class="filterPane">
+    <input id="findTag" type="search" aria-label="Search tags" placeholder="Find a class, club, trip or tag" autocomplete="off" maxlength="100">
+    ${tagIndex.has('common')?`<button type="button" class="topic sharedChoice" data-action="pickFilter" data-key="common" aria-pressed="${pendingTags.has('common')}">${icon('people')}In common with me</button>`:''}
+    <div id="filterChoices"></div>
+    <div class="filterFoot"><button type="button" class="resetTags" id="resetDraft" data-action="resetDraft">Clear all</button>
+      <button type="button" id="applyTags" class="primary" data-action="applyTags" aria-live="polite"></button></div></div>`);
+  filterChoices();
+  filterTotal();
+}
+function applyFilters(tags) {
+  const city=selected;
+  activeTags = new Set(tags);
+  resetSearch();
+  rebuildMap(city?.key);
+  openView(selected || (city ? detail(city) : null),tab);
+}
 function tagLink(t,shared=false) {
   return `<button type="button" class="topic ${shared?'shared':''}" data-action="trip" data-key="${esc(t)}" title="Find classmates · ${esc(t)}">${esc(t)}</button>`;
 }
@@ -93,15 +201,51 @@ function cardTopics(p) {
   const label=together[0] || trips[0] || classes[0];
   if(!label) return '';
   const more=together.length ? together.length-1 : trips.length+classes.length-1;
-  return `<button class="trip ${together.length?'shared':''}" data-action="trip" data-key="${esc(label)}" data-id="${esc(p.id)}">${together.length?'Both · ':trips.length?icon('plane'):''}${esc(label)}</button>`+
+  return `<button class="trip ${together.length?'shared':''}" data-action="trip" data-key="${esc(label)}" data-id="${esc(p.id)}">${together.length?'Both · ':trips.length?icon(sectionFor(label)==='trips'?'plane':'people'):''}${esc(label)}</button>`+
     (more>0?`<button class="moreTopics" data-action="person" data-id="${esc(p.id)}" aria-label="Show ${more} more ${together.length?'in common':'classes and groups'}">+${more}</button>`:'');
 }
 
 let edits;
+function schoolOptions(){
+  const year=new Date().getFullYear();
+  const years=Array.from({length:year+5-1950+1},(_,i)=>'Class of '+(year+5-i));
+  const clusters=Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ',s=>'Cluster '+s);
+  function picker(k,name,options) {
+    const value=edits.groups.find(t=>sectionFor(t)===k);
+    if (value && !options.includes(value)) options=[value,...options.filter(t=>tagKey(t)!==tagKey(value))];
+    return `<label>${name}<select data-school="${k}" id="school-${k}"><option value="">Choose</option>${options.map(t=>`<option ${t===value?'selected ':''}value="${esc(t)}">${esc(k==='year'?t.replace(/^Class of /i,''):t)}</option>`).join('')}</select></label>`;
+  }
+  return `<section class="tagEdit">
+    <label>Program</label><div class="topics" role="group" aria-label="Program">${programTags.map(t=>`<button type="button" class="topic" data-action="programTag" data-key="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+    <div class="schoolFields">${picker('year','Graduation year',years)}${picker('cluster','Cluster',clusters)}</div>
+  </section>`;
+}
+function syncSchoolTags() {
+  document.querySelectorAll('[data-action="programTag"]').forEach(b=>{
+    b.setAttribute('aria-pressed',String(edits.groups.some(t=>tagKey(t)===tagKey(b.dataset.key))));
+  });
+  for (const kind of ['year','cluster']) {
+    const field=$('#school-'+kind);
+    if(field) {
+      const value=edits.groups.find(t=>sectionFor(t)===kind) || '';
+      if(value && ![...field.options].some(o=>o.value===value)) field.add(new Option(value,value));
+      field.value=value;
+    }
+  }
+}
+function chooseSchool(field) {
+  const index=edits.groups.findIndex(t=>sectionFor(t)===field.dataset.school);
+  if (index>=0) {
+    if (field.value && !edits.groups.includes(field.value)) edits.groups[index]=field.value;
+    else if (!field.value || field.value!==edits.groups[index]) edits.groups.splice(index,1);
+    drawTopics('groups');
+  } else if (field.value && !addTopic('groups',field.value)) syncSchoolTags();
+}
 function optionalEditor(){
   edits={groups:[...labelsFor(mine,'groups')],courses:[...labelsFor(mine,'courses')]};
-  return `<details id="extras"><summary>Classes, trips & clubs <span>Optional</span></summary>
-    <p class="hint">Tap a suggestion or type your own. To add several at once, separate them with semicolons.</p>
+  return `<details id="extras"><summary>Trips, clusters, clubs & classes <span>Optional</span></summary>
+    ${schoolOptions()}
+    <p class="hint">Add a trip, club or class below. Pick a suggestion or type your own.</p>
     ${Object.entries(typesOfTags).map(([k,c])=>`<section class="tagEdit">
       <label for="${c.input}">${c.title}</label>
       <div class="tagRow"><input id="${c.input}" autocomplete="off" data-topic="${k}" placeholder="${c.example}" enterkeyhint="done">
@@ -117,7 +261,7 @@ function topicSuggestions(k) {
   for(const p of db.profiles) {
     for(const t of labelsFor(p,k)){
       const id=tagKey(t);
-      if(used.has(id) || (k==='groups' && isJTerm(t)) || (q&&!tagMatch(t,q)))continue;
+      if(used.has(id) || (k==='groups' && schoolTag(t)) || (q&&!tagMatch(t,q)))continue;
       if(!counts.has(id))counts.set(id,{label:t,n:0});
       counts.get(id).n++;
     }
@@ -126,25 +270,31 @@ function topicSuggestions(k) {
   $('#pick-'+k).innerHTML=results.map(({label})=>`<button class="topic" type="button" data-action="addTopic" data-kind="${k}" data-key="${esc(label)}">+ ${esc(label)}</button>`).join('');
 }
 function drawTopics(k){
-  $('#chosen-'+k).innerHTML=edits[k].map((t,i)=>`<button type="button" class="topic shared" data-action="removeTopic" data-kind="${k}" data-index="${i}" aria-label="Remove ${esc(t)}">${esc(t)} ${icon('x')}</button>`).join('');
+  $('#chosen-'+k).innerHTML=edits[k].map((t,i)=>{
+    if (k==='groups' && schoolTag(t)) {
+      const kind=sectionFor(t);
+      // Keep any additional legacy year or cluster tags editable.
+      if (kind==='program' || edits.groups.findIndex(x=>sectionFor(x)===kind)===i) return '';
+    }
+    return `<button type="button" class="topic shared" data-action="removeTopic" data-kind="${k}" data-index="${i}" aria-label="Remove ${esc(t)}">${esc(t)} ${icon('x')}</button>`;
+  }).join('');
   topicSuggestions(k);
-  if (k==='groups' && $('#jtermTopic')) {
-    const on = edits.groups.some(isJTerm);
-    $('#jtermTopic').setAttribute('aria-pressed',String(on));
-    $('#jtermTopic').innerHTML = icon(on?'check':'plus') + 'J-Term';
-  }
+  if (k==='groups') syncSchoolTags();
   if (k==='groups' && $('#inviteTopic')) {
     const added = edits.groups.some(t=>tagKey(t)===tagKey(inviteTrip));
     $('#inviteTopic').setAttribute('aria-pressed',String(added));
     $('#inviteTopic').innerHTML = icon(added?'check':'plus') + esc(inviteTrip) + (added?' · Added':'');
   }
 }
-function addTopic(k,custom) {
+function addTopic(k,custom,fromInput=custom===undefined) {
   const c=typesOfTags[k], el=$('#'+c.input);
   const parts=custom!==undefined?[custom]:el.value.split(/[\n;·]+/);
   const next=[...edits[k]];
   for(const s of parts) {
-    const t=isJTerm(s)?'J-Term':s.trim().replace(/\s+/g,' ');
+    let t=s.trim().replace(/\s+/g,' ');
+    if (k==='groups') {
+      t=filterLabel(sectionFor(t),t);
+    }
     if(!t || next.some(a=>tagKey(a)===tagKey(t)))continue;
     if(t.length>100 || next.length>=c.max){
       fail(`Keep ${c.title.toLowerCase()} to ${c.max} entries of up to 100 characters each.`);
@@ -153,10 +303,16 @@ function addTopic(k,custom) {
     next.push(t);
   }
   edits[k]=next;
-  if(custom===undefined) el.value='';
+  if(fromInput) el.value='';
   $('#error').textContent='';
   drawTopics(k);
   return true;
+}
+function toggleGroup(label) {
+  const keep=edits.groups.filter(t=>tagKey(t)!==tagKey(label));
+  if (keep.length===edits.groups.length) return addTopic('groups',label);
+  edits.groups=keep;
+  drawTopics('groups');
 }
 
 
@@ -198,7 +354,7 @@ function resetSearch() {
 }
 // Filtering is purely for browsing. Keep the full directory for editing and tag suggestions.
 function rebuildMap(focusKey) {
-  visibleProfiles = scope==='jterm' ? db.profiles.filter(p=>labelsFor(p,'groups').some(isJTerm)) : db.profiles;
+  visibleProfiles = matchesTags(activeTags);
   const table = new Map();
   for (const p of visibleProfiles) {
     for (const pin of p.places) {
@@ -215,6 +371,7 @@ async function refresh(focusKey) {
   try {
     db = await api('/api/jterm/profiles');
     mine = db.profiles.find(p => p.mine);
+    indexTags();
     // An invitation may suggest an existing group. Only a deliberate tap adds it.
     inviteTrip = requestedTrip.trim() && requestedTrip.length<=100
       ? (isJTerm(requestedTrip) ? 'J-Term' : db.profiles.flatMap(p=>labelsFor(p,'groups')).find(t=>tagKey(t)===tagKey(requestedTrip))) : '';
@@ -281,8 +438,8 @@ function destination(g) {
     <div>${Object.entries({all:'All',meet:'Meet up',tips:'Local tips'}).map(([k,v])=>
       `<button data-action="filter" data-filter="${k}" aria-pressed="${filter===k}">${v}</button>`).join('')}</div></div>` : ''}
     ${welcome(g)}
-    ${people.map(p=>card(p,g)).join('') || `<div class="empty"><h2>${g.people.length?'No matches for that filter':scope==='jterm'?'No J-Term classmates here yet':'Nobody here yet'}</h2>
-    ${g.people.length?'<button class="link" data-action="reset">Show all classmates</button>':scope==='jterm'?'<button class="link" data-action="scope" data-scope="all">Show all CBS here</button>':'<p>Someone in the group might still know the city.</p>'}
+    ${people.map(p=>card(p,g)).join('') || `<div class="empty"><h2>${g.people.length?'No matches for that filter':activeTags.size?'No matches for these filters':'Nobody here yet'}</h2>
+    ${g.people.length?'<button class="link" data-action="reset">Show all classmates</button>':activeTags.size?'<button class="link" data-action="clearTags">Clear filters</button>':'<p>Someone in the group might still know the city.</p>'}
     ${!g.people.length && !blocked() && (mine?.places.length||0)<32 ? `<button data-action="listHere" class="primary">${icon('plus')}Add this city to my profile</button>` : ''}
     <button data-action="ask" class="secondary">${icon('chat')}Ask a group chat</button></div>`}`;
 }
@@ -311,19 +468,17 @@ function tripInvite() {
     ${people.length?`<button class="link" data-action="trip" data-key="${esc(inviteTrip)}">See ${count(people.length)} ${icon('next')}</button>`:''}
   </section>`;
 }
-function emptyCohort() {
-  return `<section class="empty"><h2>No J-Term tags yet</h2>
-    <p>Only people who add J-Term to their profile appear here.</p>
-    ${!blocked()?'<button class="primary" data-action="edit" data-join="jterm">Add yourself to J-Term</button>':''}
-    <button class="link" data-action="scope" data-scope="all">View all CBS</button></section>`;
+function emptyFilters() {
+  return `<section class="empty"><h2>No classmates match these filters</h2>
+    <button class="secondary" data-action="clearTags">Clear filters</button></section>`;
 }
 function home() {
-  if (scope==='jterm' && !visibleProfiles.length) return emptyCohort();
+  if (activeTags.size && !visibleProfiles.length) return emptyFilters();
   const invite = tripInvite();
   if (invite) return invite + cityList();
   return `<div class="intro"><p class="kicker">Columbia Business School</p>
-    <h1>Where are you headed?</h1><p>Find classmates who live there, grew up there or keep going back.</p></div>
-    ${scope==='all' && db.profiles.length<4 ? `<button class="hero illustrated teaser" data-action="example">${art()}
+    <h1>Where are you headed?</h1><p>Find someone to grab a drink with, or just steal their recommendations.</p></div>
+    ${!activeTags.size && db.profiles.length<4 ? `<button class="hero illustrated teaser" data-action="example">${art()}
       <span class="kicker">See an example</span><strong>A trip to Mumbai ${icon('next')}</strong></button>`:''}
     ${cityList()}`;
 }
@@ -331,20 +486,26 @@ function cityList() {
   return `${groups.length ? `<h2 class="sectionTitle">${groups.length} ${groups.length===1?'city':'cities'} <small>${count(visibleProfiles.length)}</small></h2>` : '<button class="primary" data-action="edit">Add the first city</button>'}
     ${groups.map(g=>cityRow(g)).join('')}`;
 }
+function byline() {
+  if (demo) return '';
+  const author=byId(creatorId)
+    ? '<button type="button" data-action="creator" aria-label="View Jesse Seitz’s profile">Jesse Seitz</button>'
+    : 'Jesse Seitz';
+  return `<div class="byline">Made by ${author} · CBS ’27</div>`;
+}
 function render(focus=false) {
   document.body.dataset.tab = tab;
-  $('.scope').hidden = false;
-  document.querySelectorAll('.scope button').forEach(b=>b.setAttribute('aria-pressed',String(scope===b.dataset.scope)));
+  updateFilterBar();
   document.querySelectorAll('[data-tab]').forEach(b => {
     if (b.tagName==='BUTTON') b.setAttribute('aria-pressed', String(tab === b.dataset.tab));
   });
   let page;
   if (tab==='people') page = `<h1>Classmates</h1><p>Find someone by name, city, class, trip or club.</p>` +
-    (scope==='jterm' && !visibleProfiles.length ? emptyCohort() : visibleProfiles.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(personRow).join(''));
+    (activeTags.size && !visibleProfiles.length ? emptyFilters() : visibleProfiles.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(personRow).join(''));
   else if (tab==='saved') page = `<h1>Saved cities</h1><p>Only you can see these in this browser.</p>` +
     (saved.map(c=>cityRow(lookup(c.key))).join('') || `<div class="empty">${icon('bookmark')}<h2>Planning a trip?</h2><p>Tap the bookmark on a city to keep it here.</p><button class="secondary" data-action="home">Explore the map</button></div>`);
   else page = selected ? destination(selected) : home();
-  feed.innerHTML = page + `<footer><button data-action="about">${icon('info')}${demo?'Private preview · Sample data':'Who can see this map?'}</button>
+  feed.innerHTML = page + `<footer>${byline()}<button data-action="about">${icon('info')}${demo?'Private preview · Sample data':'Who can see this map?'}</button>
     ${db.isOwner ? `<a href="/join/${encodeURIComponent(db.code)}">Manage map</a>`:''}</footer>`;
   feed.scrollTop = 0;
   const points = selected && !groups.some(g=>g.key===selected.key) ? [...groups,selected] : groups;
@@ -397,7 +558,7 @@ function showProfile(p,match='',guide=false) {
   dialog(p.name, `<div class="summary">${avatar(p)}<div><b>Columbia Business School</b><small>${places.length} ${places.length===1?'city':'cities'}</small></div>
     ${p.mine?'<button class="secondary" data-action="edit">Edit profile</button>':''}</div>`+profileTopics(p,match)+
     places.map(pin => `<div class="place">
-      <button class="placeName" data-action="city" data-key="${esc(cityKey(pin))}">${esc(pin.city)} ${icon('next')}</button>
+      <button class="placeName" data-action="city" data-key="${esc(cityKey(pin))}" data-id="${esc(p.id)}">${esc(pin.city)} ${icon('next')}</button>
       <small>${esc(types[pin.pinType]?.[0] || 'Knows the city')} · ${esc(pin.country)}</small>
       ${pin.note?`<p>${esc(pin.note)}</p>`:''}${status(pin)}
       ${p.mine ? `<button class="link" data-action="recommend" data-pin="${Number(pin.id)}">${icon('plus')}Add a recommendation</button>` :
@@ -411,7 +572,7 @@ function compose(title, value, help, label='Copy message') {
 }
 function chat(p,pin) {
   if (!pin || !(pin.meet || pin.tips)) return showProfile(p);
-  const course=overlap(p,'courses')[0], group=overlap(p,'groups')[0];
+  const course=overlap(p,'courses')[0], group=overlap(p,'groups').find(t=>!['year','program'].includes(sectionFor(t)));
   const intro = course ? `It’s ${first(mine)}. I saw we both took ${course} at CBS. ` :
     group ? `It’s ${first(mine)} from ${group}. ` : '';
   const greeting = `Hey ${first(p)}! ${intro}I’m heading to ${pin.city} and saw you on the CBS map. `;
@@ -421,9 +582,10 @@ function chat(p,pin) {
   compose('Message '+first(p),greeting+ask,`Copy this, then look up ${p.name} in a shared CBS chat and send it privately.`);
 }
 function about() {
-  dialog('About Friend Atlas', `<p>Search by city, name, class, club or trip. J-Term shows people who added that tag. Filters don’t change who can see your profile. A coffee cup means they’re up for meeting if you overlap. A compass means they’re happy to share local tips.</p>
+  dialog('About Friend Atlas', `<p>Search by city, name, class, club or trip. Use Filters to find classmates by tags they’ve shared. Filters don’t change who can see your profile. A coffee cup means they’re up for meeting if you overlap. A compass means they’re happy to share local tips.</p>
     <h3>Who can see this?</h3><p>${demo?'This offline preview uses fictional profiles. Your changes stay in this browser.':'Anyone with the link can see your name, cities, classes, trips, groups, notes and tips. Share only what you’re comfortable posting. Open this browser to edit or remove your entry.'}</p>
     <p>Locations are city-level. We don’t track where you are or collect travel dates.</p>
+    ${demo?'':byline()+'<p>Suggestions? Message Jesse in a shared CBS chat.</p>'}
     ${db?.ownerContact?`<p>Organizer · ${esc(db.ownerContact)}</p>`:''}
     <p class="credits">Map data from Natural Earth. ${demo?'':'<a href="/privacy">Privacy</a>'}</p>`);
 }
@@ -454,7 +616,7 @@ function edit() {
   const remove = mine ? '<button type="button" class="danger" data-action="delete">Remove my profile</button>' : '';
   const myTips=mine?`<button type="button" class="link myTips" data-action="person" data-id="${esc(mine.id)}">${icon('tip')}View profile & manage tips ${icon('next')}</button>`:'';
   if (blocked()) return dialog('My cities',`<p>${esc(blocked())}</p>${myTips}${remove}<p id="error" role="alert"></p>`);
-  const suggest = inviteTrip && !isJTerm(inviteTrip) && !labelsFor(mine,'groups').some(t=>tagKey(t)===tagKey(inviteTrip));
+  const suggest = inviteTrip && !labelsFor(mine,'groups').some(t=>tagKey(t)===tagKey(inviteTrip));
   dialog(mine?'My profile':'Add yourself', `<form id="profile">
     ${myTips}
     <label>Your name<input id="name" name="name" autocomplete="name" enterkeyhint="${mine?'done':'next'}" required maxlength="100" value="${esc(mine?.name)}" placeholder="First and last name"></label>
@@ -462,11 +624,7 @@ function edit() {
     <button type="button" class="link" id="moreCities" data-action="moreCities" hidden>${icon('plus')}Add another city</button>
     <label id="addLabel"><span id="cityLabel">Your hometown or a city you know</span><input id="addCity" autocomplete="off" enterkeyhint="done" maxlength="100" placeholder="Start typing a city"></label>
     <div id="choices" hidden></div>
-    <div class="tripChoice">
-      ${suggest?'<button class="topic" id="inviteTopic" type="button" data-action="inviteTopic"></button>':''}
-      <button class="topic" id="jtermTopic" type="button" data-action="jtermTopic"></button>
-      <small>Optional</small>
-    </div>
+    ${suggest?'<div class="tripChoice"><button class="topic" id="inviteTopic" type="button" data-action="inviteTopic"></button><small>Optional</small></div>':''}
     ${mine?optionalEditor():''}
     <p class="hint">${demo?'Private preview. Only this browser sees what you add.':'Anyone with the link can see your entry. Use this browser to edit it later.'}</p>
     ${formEnd(mine?'Save changes':'Add me to the map')}
@@ -507,6 +665,15 @@ function fail(text) {
   $('#error').textContent = text;
   $('#error').scrollIntoView({block:'nearest'});
 }
+function cityUpdates(pin) {
+  const old=pin.id && mine?.places.find(x=>x.id===pin.id);
+  if (!old || demo) return pin;
+  const update={...pin};
+  for (const field of ['note','meet','tips']) {
+    if (old[field]===pin[field]) delete update[field];
+  }
+  return update;
+}
 async function submit(form, deleting=false) {
   if (busy) return;
   let body, key;
@@ -531,8 +698,17 @@ async function submit(form, deleting=false) {
     const removed = (mine?.places || []).filter(pin=>!places.some(x=>x.id===pin.id));
     if (removed.length && !confirm(`Remove ${deleting?'your profile':removed.map(x=>x.city).join(', ')} and all recommendations for ${removed.length===1?'this city':'these cities'}? This cannot be undone.`)) return;
     if (!deleting && (!addTopic('groups') || !addTopic('courses'))) return;
-    body = {name:deleting?'':$('#name').value.trim(),trip:deleting?'':edits.groups[0] || '',
-      ...(!deleting ? edits : {}),places,removedIds:removed.map(p=>p.id)};
+    body = {name:deleting?'':$('#name').value.trim(),places:places.map(cityUpdates),removedIds:removed.map(p=>p.id)};
+    // Omission preserves the current server value, even if this tab is stale.
+    // An explicit empty array still removes the last tag when requested.
+    if (!deleting) {
+      const changed=k=>!mine || demo || JSON.stringify(edits[k])!==JSON.stringify(labelsFor(mine,k));
+      if (changed('groups')) {
+        body.groups=edits.groups;
+        body.trip=edits.groups[0] || '';
+      }
+      if (changed('courses')) body.courses=edits.courses;
+    }
     key = places.length ? cityKey(places.find(p=>!p.id) || places[0]) : null;
   }
   busy = true;
@@ -544,7 +720,7 @@ async function submit(form, deleting=false) {
     modal.close();
     resetSearch();
     tab='explore';
-    if (!rec && (deleting || !edits.groups.some(isJTerm))) scope='all';
+    if (!rec) activeTags.clear();
     filter='all';
     joinedPin=null;
     await refresh(key);
@@ -598,11 +774,15 @@ function search(input) {
 document.addEventListener('input', e=>{
   const el = e.target;
   if (el===query || el.id==='addCity') search(el);
+  if (el.id==='findTag') filterChoices();
   if (el.dataset.topic) topicSuggestions(el.dataset.topic);
   if (el.dataset.field) {
     const pin = draft[Number(el.closest('fieldset').dataset.index)];
     pin[el.dataset.field] = el.type==='checkbox' ? el.checked : el.value;
   }
+});
+document.addEventListener('change',e=>{
+  if (e.target.dataset.school) chooseSchool(e.target);
 });
 query.addEventListener('focus',()=>search(query));
 modal.addEventListener('cancel',e=>{ if (busy) e.preventDefault(); });
@@ -639,22 +819,40 @@ document.addEventListener('click',async e=>{
   if (action==='plus' || action==='minus') return window.JMap?.zoom(action==='plus'?1.5:1/1.5);
   if (!db) return;
   switch (action) {
-    case 'scope': {
-      if (scope===b.dataset.scope) break;
-      const city = selected;
-      scope = b.dataset.scope;
-      resetSearch();
-      rebuildMap(city?.key);
-      openView(selected || (city ? detail(city) : null), tab);
+    case 'openFilters': openFilters(); break;
+    case 'pickFilter':
+      if (pendingTags.has(key)) pendingTags.delete(key);
+      else pendingTags.add(key);
+      b.setAttribute('aria-pressed',String(pendingTags.has(key)));
+      filterTotal();
       break;
-    }
+    case 'resetDraft':
+      pendingTags.clear();
+      $('#findTag').value='';
+      modal.querySelectorAll('[data-action="pickFilter"]').forEach(el=>el.setAttribute('aria-pressed','false'));
+      filterChoices();
+      filterTotal();
+      break;
+    case 'applyTags': applyFilters(pendingTags); break;
+    case 'unfilter': applyFilters([...activeTags].filter(t=>t!==key)); break;
+    case 'clearTags': applyFilters([]); break;
     case 'home': openView(null); break;
     case 'world': openView(null); window.JMap?.world(); break;
     case 'tab': openView(null,b.dataset.tab); break;
-    case 'city': openView(lookup(key) || (selected?.key===key ? selected : null)); break;
+    case 'city': {
+      // A byline can lead to a city outside the active filters.
+      const pin=id && byId(id)?.places.find(p=>cityKey(p)===key);
+      openView(lookup(key) || (selected?.key===key ? selected : pin ? detail({...pin,name:pin.city,key}) : null));
+      break;
+    }
     case 'save': toggleSave(); break;
     case 'clear': resetSearch(); query.focus(); break;
     case 'filter': case 'reset': filter = b.dataset.filter || 'all'; render(); break;
+    case 'creator': {
+      const creator=byId(creatorId);
+      if (creator) { resetSearch(); showProfile(creator); }
+      break;
+    }
     case 'person': {
       const match=query.value; resetSearch(); showProfile(byId(id),match,b.dataset.guide==='true'); break;
     }
@@ -662,19 +860,9 @@ document.addEventListener('click',async e=>{
       if(modal.open)modal.close();
       query.value=key || byId(id).trip;
       query.focus(); search(query); break;
-    case 'addTopic': addTopic(b.dataset.kind,key); break;
-    case 'jtermTopic': {
-      const idx = edits.groups.findIndex(isJTerm);
-      if (idx<0) addTopic('groups','J-Term');
-      else { edits.groups.splice(idx,1); drawTopics('groups'); }
-      break;
-    }
-    case 'inviteTopic': {
-      const idx=edits.groups.findIndex(t=>tagKey(t)===tagKey(inviteTrip));
-      if(idx<0) addTopic('groups',inviteTrip);
-      else { edits.groups.splice(idx,1); drawTopics('groups'); }
-      break;
-    }
+    case 'addTopic': addTopic(b.dataset.kind,key,true); break;
+    case 'programTag': toggleGroup(key); break;
+    case 'inviteTopic': toggleGroup(inviteTrip); break;
     case 'dismiss': joinedPin=null; b.closest('section').remove(); break;
     case 'moreCities':
       b.hidden=true; $('#addLabel').hidden=false; $('#addCity').focus(); break;
@@ -717,7 +905,6 @@ document.addEventListener('click',async e=>{
     case 'edit':
       resetSearch();
       edit();
-      if (b.dataset.join==='jterm' && $('#jtermTopic')) addTopic('groups','J-Term');
       break;
     case 'listHere':
       if(selected && !blocked()){
@@ -749,7 +936,6 @@ document.addEventListener('click',async e=>{
 });
 async function init() {
   query.disabled = true;
-  query.placeholder='Search cities, people, classes or trips';
   query.setAttribute('aria-label','Search for a city, classmate, class, club or trip');
   if (!demo && header.has('admin')) {
     try { await api('/api/jterm/claim-owner','POST',{key:header.get('admin')}); }
