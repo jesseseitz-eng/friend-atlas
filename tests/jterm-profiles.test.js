@@ -530,6 +530,27 @@ test('withdrawing a city on a paused map keeps the saved labels on any remaining
   assert.deepEqual(saved, { ...original, places: [remaining] });
 });
 
+test('saving from an older tab preserves untouched tags, preferences, IDs and recommendations', async () => {
+  const browser = request.agent(app);
+  await browser.put(profile).send(person([mumbai])).expect(200);
+  const stale = await mine(browser);
+  const { id, city, country, lat, lng, pinType } = stale.places[0];
+  await browser.put(profile).send({
+    name: stale.name, places: [{ ...mumbai, id, meet: false, tips: true }],
+    groups: ['Chile Trek', 'Cluster Y', 'J-Term'], courses: ['Negotiations'],
+  }).expect(200);
+  await browser.post(recommendation).send({
+    friendId: id, category: 'do', name: 'Marine Drive', note: 'Go at sunset.',
+  }).expect(200);
+  const latest = await mine(browser);
+  await browser.put(profile).send({
+    name: stale.name, places: [{ id, city, country, lat, lng, pinType, note: 'Back in January.' }],
+  }).expect(200);
+  assert.deepEqual(await mine(browser), {
+    ...latest, places: [{ ...latest.places[0], note: 'Back in January.' }],
+  });
+});
+
 test('the CBS map and legacy links serve the same unindexed directory and preserve ownership', async () => {
   const browser = request.agent(app);
   await browser.put(profile).send(person([mumbai], { groups: ['Brazil GIP'], courses: ['Negotiations'] })).expect(200);
@@ -537,9 +558,11 @@ test('the CBS map and legacy links serve the same unindexed directory and preser
   for (const url of ['/cbs', '/cbs/', '/jterm?trip=Chile%20Trek', '/cbsj27/']) {
     const { text } = await browser.get(url).expect(200).expect('X-Robots-Tag', /noindex/);
     assert.match(text, /<title>Friend Atlas \| CBS<\/title>/);
+    assert.match(text, /property="og:title" content="Friend Atlas for CBS · Made by Jesse Seitz ’27"/);
     assert.match(text, /property="og:url" content="[^"]+\/cbs"/);
-    assert.match(text, /data-scope="all" aria-pressed="true"/);
-    assert.match(text, /data-scope="jterm" aria-pressed="false"/);
+    assert.match(text, /id="filterMenu" data-action="openFilters"/);
+    assert.match(text, /id="activeTags"/);
+    assert.doesNotMatch(text, /data-scope=|id="jtermTopic"|J-Term/);
     assert.deepEqual(await mine(browser), before);
   }
 });
